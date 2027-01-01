@@ -73,8 +73,18 @@ impl Access {
         Self { members }
     }
 }
+impl Access {
+    pub fn directory(&self) -> team_admin::Directory {
+        team_admin::Directory(
+            self.members
+                .iter()
+                .map(|m| (m.name.clone(), m.role.clone()))
+                .collect(),
+        )
+    }
+}
 pub async fn authorize(
-    State(access): State<Access>,
+    State((access, pool)): State<(Access, SqlitePool)>,
     mut req: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
@@ -103,6 +113,19 @@ pub async fn authorize(
         }
     };
     let admin = member.role == "admin";
+    let path = req.uri().path().to_owned();
+    if !admin
+        && (path == "/api/team"
+            || sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM suspended WHERE name=?)")
+                .bind(&member.name)
+                .fetch_one(&pool)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?)
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let audit = req.method() == Method::POST && path != "/api/team";
+    let actor = member.name.clone();
     let edit = member.role == "editor"
         && matches!(
             req.uri().path(),
@@ -114,6 +137,17 @@ pub async fn authorize(
     req.extensions_mut().insert(member);
     req.extensions_mut().insert(admin);
     let mut response = next.run(req).await;
+    if audit
+        && let Err(err) = sqlx::query("INSERT INTO audit(at,actor,action,status) VALUES(?,?,?,?)")
+            .bind(millis())
+            .bind(actor)
+            .bind(path)
+            .bind(response.status().as_u16() as i64)
+            .execute(&pool)
+            .await
+    {
+        eprintln!("audit failed: {err}")
+    }
     response
         .headers_mut()
         .insert("cache-control", "no-store".parse().unwrap());

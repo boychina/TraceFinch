@@ -32,6 +32,19 @@ pub async fn post(State(pool): State<SqlitePool>, bytes: Bytes) -> Result<Json<V
         StatusCode::BAD_REQUEST,
         "expected appCode and 1..500 events with eventType",
     );
+    // SQLite has a single writer. Bound the waiting set, and keep read
+    // connections available while bursts of SDK requests queue in FIFO order.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+    static WRITER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let busy = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "collector busy; retry with the same eventUid",
+    );
+    let _slot = SLOTS.try_acquire().map_err(|_| busy)?;
+    let _writer = tokio::time::timeout(Duration::from_secs(5), WRITER.acquire())
+        .await
+        .map_err(|_| busy)?
+        .map_err(|_| busy)?;
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| bad)?;
     let base = &body["baseInfo"];
     let events = body["eventInfo"]

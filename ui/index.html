@@ -3,7 +3,9 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><link rel="icon" href="data:," /><title>TraceFinch · 迹雀</title>
+  /><link rel="icon" type="image/svg+xml" href="/favicon.svg" /><title>
+    TraceFinch · 迹雀
+  </title>
   <style>
     * {
       box-sizing: border-box;
@@ -403,6 +405,43 @@
       font-size: 12px;
       color: #59718a;
     }
+    .heat {
+      display: block;
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .minutes {
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      width: 100%;
+      height: 105px;
+      background: repeating-linear-gradient(
+        #edf0f6 0 1px,
+        transparent 1px 26px
+      );
+    }
+    .minutes > div {
+      flex: 1;
+      border-radius: 4px 4px 0 0;
+    }
+    .wide {
+      width: 100%;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .wide button {
+      margin: 3px;
+      max-width: 100%;
+      white-space: normal;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    progress {
+      accent-color: #217e70;
+      max-width: 110px;
+    }
   </style>
   <header>
     <svg width="36" height="36" viewBox="0 0 40 40">
@@ -500,7 +539,7 @@
       </section>
     </div>
     <footer class="row">
-      <span class="grow">TraceFinch 2.0.0 · SQLite 本地存储</span
+      <span class="grow">TraceFinch 3.0.0 · SQLite 本地存储</span
       ><button id="demo">生成演示应用</button>
     </footer>
   </main>
@@ -551,6 +590,9 @@
   <script>
     const $ = id => document.getElementById(id),
       labels = {
+        pulse: "实时监控",
+        cohorts: "人群留存",
+        team: "成员审计",
         events: "事件流",
         pages: "热门页面",
         issues: "错误分组",
@@ -767,6 +809,207 @@
           .join("\n\n") || "尚无备注"
       );
     }
+    const segments = new Map();
+    async function behavior(id) {
+      const app = $("app").value,
+        choice = segments.get(app) || {
+          event: "",
+          platform: "",
+          hours: "2160"
+        };
+      const event = el("input", ""),
+        platform = el("input", ""),
+        period = el("select", "");
+      for (const [field, key, label] of [
+        [event, "event", "首次自定义事件"],
+        [platform, "platform", "首次平台"]
+      ]) {
+        field.placeholder = label + "（可选）";
+        field.setAttribute("aria-label", label);
+        field.value = choice[key];
+        field.size = 18;
+      }
+      for (const d of [7, 30, 90])
+        period.add(new Option("近 " + d + " 天入群", 24 * d));
+      period.value = choice.hours;
+      $("tools").append(
+        event,
+        platform,
+        period,
+        action("分析人群", () => {
+          segments.set(app, {
+            event: event.value.trim(),
+            platform: platform.value.trim(),
+            hours: period.value
+          });
+          show("cohorts");
+        }),
+        el("small", "按库内首次匹配时间分群 · UTC 完整日 · — 表示尚未到期")
+      );
+      const result = await api("/api/cohorts?" + query(choice));
+      if (id !== revision) return;
+      row(["入群日期", "人数", "次日", "第 7 天", "第 30 天"], "th");
+      for (let i = 0; i < result.cohorts.length; i += 3) {
+        const group = result.cohorts.slice(i, i + 3);
+        const values = group.map(([, , size, n, count]) => {
+          if (!n) return "—";
+          const cell = el(
+            "span",
+            count + "/" + size + " · " + ((100 * count) / n).toFixed(1) + "%"
+          );
+          cell.className = "heat";
+          cell.style.backgroundColor =
+            "rgba(23,161,130," + (0.06 + (0.32 * count) / n) + ")";
+          return cell;
+        });
+        row([
+          new Date(group[0][0] * 86400000).toISOString().slice(0, 10),
+          group[0][2],
+          ...values
+        ]);
+      }
+      if (result.paths.length) {
+        row(["同会话页面流转", "下一页", "次数", "访客", "相对频次"], "th");
+        for (const [from, to, n, people] of result.paths) {
+          const bar = el("progress", "");
+          bar.max = result.paths[0][2];
+          bar.value = n;
+          row([from, to, n, people, bar]);
+        }
+      }
+    }
+    async function realtime(id) {
+      let paused = false,
+        timer,
+        pending = false;
+      const app = $("app").value,
+        summary = el("strong", ""),
+        graph = el("div", ""),
+        clock = el("small", ""),
+        reason = el("div", ""),
+        analysis = el("p", "");
+      graph.className = "minutes";
+      reason.className = "wide";
+      analysis.className = "wide";
+      const pause = action("暂停刷新", () => {
+        paused = !paused;
+        pause.textContent = paused ? "继续刷新" : "暂停刷新";
+        clearTimeout(timer);
+        if (!paused) refresh();
+      });
+      const ask = action("AI 分析近 5 分钟", async () => {
+        ask.disabled = true;
+        try {
+          analysis.textContent = (await post("/api/pulse", { app })).analysis;
+        } finally {
+          ask.disabled = false;
+        }
+      });
+      ask.hidden = !admin;
+      $("tools").append(
+        summary,
+        pause,
+        clock,
+        ask,
+        graph,
+        el(
+          "small",
+          "过去 15 分钟 · 每柱 1 分钟 · 蓝色为事件总量，橙色为错误 · 按接收时间"
+        ),
+        reason,
+        analysis
+      );
+      async function refresh() {
+        if (id !== revision || paused || pending) return;
+        pending = true;
+        try {
+          if (document.hidden || $("login").open) return;
+          const r = await api("/api/pulse?" + query());
+          if (id !== revision || paused) return;
+          clock.textContent = date(r.at) + " · 每 5 秒";
+          summary.textContent =
+            (r.spike ? "错误突增" : "实时监控") +
+            " · 5 分钟 " +
+            r.errors +
+            " 次错误 · 历史均值 " +
+            r.baseline.toFixed(1);
+          summary.style.color = r.spike ? "#b23b18" : "#17685c";
+          ask.hidden = !admin || !r.errors;
+          const max = Math.max(1, ...r.series.map(s => s[1]));
+          graph.replaceChildren();
+          for (let i = 14; i >= 0; i--) {
+            const [, n, e] = r.series.find(s => s[0] === i) || [i, 0, 0],
+              bar = el("div", "");
+            bar.title =
+              date(r.at - i * 60000) +
+              " 前一分钟 · " +
+              n +
+              " 事件 / " +
+              e +
+              " 错误";
+            bar.style.height = Math.max(2, (n / max) * 100) + "%";
+            bar.style.background = n
+              ? "linear-gradient(to top,#f26536 " +
+                (100 * e) / n +
+                "%,#5476c7 0)"
+              : "#d9e1ec";
+            graph.append(bar);
+          }
+          reason.replaceChildren();
+          for (const [version, page, fingerprint, count] of r.hotspots) {
+            reason.append(
+              link(
+                [
+                  count + " 次",
+                  version || "未标记",
+                  page || "/",
+                  fingerprint || "未知错误"
+                ].join(" · "),
+                { version, page, fingerprint, kind: "error", pulse_at: r.at }
+              )
+            );
+          }
+          $("table").replaceChildren();
+          row(["接收时间", "类型", "名称", "页面", "版本"], "th");
+          for (const [t, ...rest] of r.recent) row([date(t), ...rest]);
+          $("none").hidden = !!r.recent.length;
+        } catch (e) {
+          clock.textContent = e.message;
+          if (e.message.includes("权限")) {
+            location.reload();
+          }
+        } finally {
+          pending = false;
+          if (!paused && id === revision) timer = setTimeout(refresh, 5000);
+        }
+      }
+      await refresh();
+    }
+    async function team(id) {
+      const result = await api("/api/team");
+      if (id !== revision) return;
+      $("tools").append("当前实例 · 成员来自启动配置 · 最近 100 次管理操作");
+      row(["成员", "权限", "状态", "管理"], "th");
+      if (!result.members.length) row(["local", "admin", "本机免登录", "—"]);
+      for (const [name, role] of result.members) {
+        const suspended = result.suspended.includes(name);
+        row([
+          name,
+          role,
+          suspended ? "已停用" : "正常",
+          role === "admin"
+            ? "—"
+            : action(suspended ? "恢复成员" : "停用成员", async () => {
+                if (!confirm((suspended ? "恢复 " : "停用 ") + name + "？"))
+                  return;
+                await post("/api/team", { name, suspend: !suspended });
+                if (id === revision) show("team");
+              })
+        ]);
+      }
+      row(["时间", "操作人", "操作", "HTTP 状态"], "th");
+      for (const [t, ...rest] of result.audit) row([date(t), ...rest]);
+    }
     async function workspace(key, id) {
       const app = $("app").value,
         tools = $("tools"),
@@ -930,6 +1173,13 @@
         if (items.enabled) {
           row(["类型", "事件数"], "th");
           for (const r of items.rows) row([r.kind, r.total]);
+          const versions = await api(
+            "/api/warehouse?" + query({ breakdown: "version" })
+          );
+          if (id !== revision) return;
+          row(["版本", "事件", "错误", "错误占比"], "th");
+          for (const r of versions.rows)
+            row([r.version || "未标记", r.total, r.errors, r.rate + "%"]);
         }
       }
     }
@@ -1077,12 +1327,14 @@
       filter = params;
       let detail = Object.keys(params).length > 0;
       $("tabs").replaceChildren(
-        ...Object.entries(labels).map(([k, l]) => {
-          let b = el("button", l);
-          b.className = k === key ? "active" : "";
-          b.onclick = () => show(k);
-          return b;
-        })
+        ...Object.entries(labels)
+          .filter(([key]) => key !== "team" || admin)
+          .map(([k, l]) => {
+            let b = el("button", l);
+            b.className = k === key ? "active" : "";
+            b.onclick = () => show(k);
+            return b;
+          })
       );
       $("title").textContent = detail
         ? "事件明细 · " +
@@ -1101,7 +1353,14 @@
       $("investigation").hidden = key !== "investigate";
       $("releases").hidden = detail || key !== "releases";
       $("tools").replaceChildren();
-      if (
+      if (!detail && key === "pulse") {
+        await realtime(id);
+        return;
+      } else if (!detail && key === "cohorts") {
+        await behavior(id);
+      } else if (!detail && key === "team") {
+        await team(id);
+      } else if (
         !detail &&
         ["catalog", "panels", "daily", "warehouse", "deployments"].includes(key)
       ) {
@@ -1320,6 +1579,8 @@
             [
               params.session || params.visitor
                 ? "发生时间 ↑"
+                : params.pulse_at
+                ? "接收时间（5 分钟）"
                 : "发生时间（接收倒序）",
               "类型",
               "内容",
@@ -1331,7 +1592,7 @@
           );
         for (let e of events)
           row([
-            date(e.occurred),
+            date(params.pulse_at ? e.received : e.occurred),
             e.kind,
             action(
               (e.recorded ? "▶ " : "") + (e.message || e.name || "详情"),

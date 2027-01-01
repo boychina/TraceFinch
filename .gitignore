@@ -10,3 +10,5 @@ teams.json
 *.secrets.json
 
 .workbuddy/
+
+__pycache__/

@@ -42,6 +42,7 @@ impl Policy {
 }
 
 pub async fn monitor(pool: SqlitePool, p: Policy) {
+    let mut elevated = HashSet::new();
     let mut active = HashSet::new();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -60,6 +61,24 @@ pub async fn monitor(pool: SqlitePool, p: Policy) {
             }
         }
         if let Some(url) = &p.webhook {
+            if env::var("FINCH_SPIKE_ALERTS").as_deref() == Ok("1")
+                && let Ok(rows) = pulse::spikes(&pool, millis()).await
+            {
+                elevated.retain(|app| rows.iter().any(|r| &r.0 == app));
+                for (app, errors, prior) in rows {
+                    let body = json!({"type":"spike","app":app,"errors":errors,"baseline":prior as f64/12.0,"windowSeconds":300});
+                    if !elevated.contains(&app)
+                        && client
+                            .post(url)
+                            .json(&body)
+                            .send()
+                            .await
+                            .is_ok_and(|r| r.status().is_success())
+                    {
+                        elevated.insert(app);
+                    }
+                }
+            }
             match sqlx::query_as::<_,(String,i64)>("SELECT app,count(*) FROM events WHERE received>=? AND kind='error' GROUP BY app HAVING count(*)>=?").bind(millis()-300000).bind(p.threshold).fetch_all(&pool).await{
                 Ok(rows)=>{
                     active.retain(|app|rows.iter().any(|r|&r.0==app));

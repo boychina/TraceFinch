@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     data=json.load(urlopen(base+"/api/warehouse?app=shop"))
                     if data["pending"]==0 and data["rows"]:
                         assert int(data["rows"][0]["total"])==3 and data["rows"][0]["kind"]=="pv"
+                        versions = json.load(urlopen(base+"/api/warehouse?app=shop&breakdown=version"))["rows"]
+                        assert len(versions)==1 and int(versions[0]["total"])==3 and int(versions[0]["errors"])==0
                         break
                 except HTTPError as e:
                     if e.code!=502: raise

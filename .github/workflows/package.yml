@@ -20,7 +20,7 @@ jobs:
           name=tracefinch-$(rustc -vV | awk '/^host:/ { print $2 }')
           mkdir -p "$name"
           mkdir -p "$name/scripts"
-          cp scripts/upload.py "$name/scripts/"
+          cp scripts/upload.py scripts/snapshot.py scripts/workbuddy.py "$name/scripts/"
           cp -R docs README.md CHANGELOG.md ui/vendor/LICENSE-* "$name/"
           exe=tracefinch
           if [ "$RUNNER_OS" = Windows ]; then exe=tracefinch.exe; fi

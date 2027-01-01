@@ -235,6 +235,56 @@ const fs = require("node:fs"),
     await p.getByText("登记发布", { exact: true }).waitFor();
     await tab("数据仓库");
     await p.getByText(/当前使用 SQLite/).waitFor();
+    assert.equal(
+      await p.locator('link[rel="icon"]').getAttribute("href"),
+      "/favicon.svg"
+    );
+    await p.addScriptTag({ url: url + "/finch.js" });
+    assert.deepStrictEqual(
+      await p.evaluate(async () => {
+        const sdk = window.TraceFinch({
+          appCode: document.querySelector("#app").value,
+          dsn: "/trackweb",
+          visitor: "test-visitor",
+          plugins: [
+            e =>
+              e.eventName === "drop"
+                ? null
+                : { ...e, eventName: "sdk-integration" }
+          ]
+        });
+        const accepted = [sdk.track("drop"), sdk.track("buy")];
+        await sdk.stop();
+        return accepted;
+      }),
+      [false, true]
+    );
+    await tab("实时监控");
+    await p
+      .locator("#table")
+      .getByText("sdk-integration")
+      .first()
+      .waitFor();
+    assert.equal(await p.locator(".minutes div").count(), 15);
+    await p.getByText("暂停刷新", { exact: true }).click();
+    await p.getByText("继续刷新", { exact: true }).click();
+    await tab("人群留存");
+    await p.getByLabel("首次自定义事件").fill("sdk-integration");
+    await p.getByText("分析人群", { exact: true }).click();
+    await p
+      .locator("#table .heat")
+      .first()
+      .waitFor({ state: "detached" });
+    await p
+      .locator("#table th")
+      .getByText("入群日期")
+      .waitFor();
+    await tab("成员审计");
+    await p
+      .locator("#table")
+      .getByText("/api/apps", { exact: true })
+      .first()
+      .waitFor();
     await p.click("#toggle");
     await p.waitForSelector("text=恢复采集");
     assert.deepStrictEqual(errors, []);

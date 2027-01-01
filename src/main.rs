@@ -4,8 +4,11 @@ mod digest;
 mod ingest;
 mod mcp;
 mod ops;
+mod otlp;
+mod pulse;
 mod releases;
 mod report;
+mod team_admin;
 mod teams;
 mod warehouse;
 mod workspace;
@@ -99,11 +102,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::raw_sql(include_str!("v20.sql"))
         .execute(&mut *tx)
         .await?;
+    sqlx::raw_sql(team_admin::SCHEMA).execute(&mut *tx).await?;
     tx.commit().await?;
     let warehouse = warehouse::Warehouse::open(&pool)
         .await
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     let console = Router::new()
+        .route("/api/team",get(team_admin::list).post(team_admin::change))
+        .layer(axum::Extension(access.directory()))
+        .route("/api/cohorts",get(pulse::cohorts))
+        .route("/api/pulse",get(pulse::live).post(pulse::explain))
         .route("/api/warehouse",get(warehouse::totals))
         .route("/api/daily",get(digest::daily))
         .layer(axum::Extension(warehouse.clone()))
@@ -131,7 +139,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/health", get(ops::health))
         .layer(axum::Extension(policy.clone()))
         .route_layer(axum::middleware::from_fn_with_state(
-            access,
+            (access,pool.clone()),
             access::authorize,
         ));
     let collect = get(ingest::image).post(ingest::post);
@@ -141,7 +149,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<u16>()?;
     let replay_listener = tokio::net::TcpListener::bind((host, replay_port)).await?;
     let replay_origin = format!("http://127.0.0.1:{}", replay_listener.local_addr()?.port());
-    let player=Router::new().route("/player",get(||async{([("content-type","text/html; charset=utf-8"),("content-security-policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; frame-src 'self' about: blob:")],concat!("<style>",include_str!("../ui/vendor/player.css"),"</style><script>",include_str!("../ui/vendor/player.js"),"\n</script>",include_str!("../ui/player.html")))}));
+    let player = Router::new()
+        .route("/favicon.svg", get(icon))
+        .route("/player", get(|| async {
+            ([
+                ("content-type","text/html; charset=utf-8"),
+                ("content-security-policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' about: blob:")
+            ],concat!("<link rel=icon href=/favicon.svg><title>TraceFinch · 回放</title><style>",include_str!("../ui/vendor/player.css"),"</style><script>",include_str!("../ui/vendor/player.js"),"\n</script>",include_str!("../ui/player.html")))
+        }));
     tokio::spawn(async move {
         if let Err(e) = axum::serve(replay_listener, player).await {
             eprintln!("replay: {e}")
@@ -157,9 +172,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("FINCH_WRITE_KEY requires at least 16 characters of [A-Za-z0-9_-]".into());
     }
     let ingress = if let Some(key) = write_key {
-        Router::new().route(&format!("/collect/{key}"), collect)
+        Router::new()
+            .route(&format!("/collect/{key}"), collect)
+            .route(
+                &format!("/collect/{key}/v1/logs"),
+                axum::routing::post(otlp::logs),
+            )
     } else {
         Router::new()
+            .route("/v1/logs", axum::routing::post(otlp::logs))
             .route("/trackweb", collect.clone())
             .route("/api/trackweb", collect)
     };
@@ -169,6 +190,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/",
             get(move || async move {
                 Html(include_str!("../ui/index.html").replace("__REPLAY_ORIGIN__", &replay_origin))
+            }),
+        )
+        .route("/favicon.svg", get(icon))
+        .route(
+            "/finch.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../ui/finch.js"),
+                )
             }),
         )
         .route("/health", get(|| async { "ok" }))
@@ -226,4 +257,11 @@ async fn guard(
         r.headers_mut().insert(k, v.parse().unwrap());
     }
     Ok(r)
+}
+
+async fn icon() -> impl axum::response::IntoResponse {
+    (
+        [("content-type", "image/svg+xml")],
+        include_str!("../ui/favicon.svg"),
+    )
 }

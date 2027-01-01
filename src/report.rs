@@ -27,6 +27,7 @@ pub struct Filter {
     name: Option<String>,
     platform: Option<String>,
     page: Option<String>,
+    pulse_at: Option<i64>,
 }
 impl Filter {
     fn window(&self) -> (i64, i64) {
@@ -117,16 +118,22 @@ pub async fn events(State(pool): State<SqlitePool>, Query(f): Query<Filter>) -> 
     } else {
         "id<?9 ORDER BY id DESC"
     };
+    let (clock, start, end) = if let Some(at) = f.pulse_at {
+        let at = at.clamp(0, millis());
+        ("received", at - 300_000, at)
+    } else {
+        ("occurred", f.window().0, millis())
+    };
     let sql = format!(
         "SELECT *,EXISTS(SELECT 1 FROM recordings WHERE event_id=events.id) AS recorded
-       FROM events WHERE app=?1 AND occurred BETWEEN ?2 AND ?3 AND (?4 IS NULL OR session=?4)
+       FROM events WHERE app=?1 AND {clock} BETWEEN ?2 AND ?3 AND (?4 IS NULL OR session=?4)
        AND (?5 IS NULL OR kind=?5) AND (?6 IS NULL OR message=?6) AND (?7 IS NULL OR fingerprint=?7)
        AND (?8 IS NULL OR visitor=?8) AND (?10 IS NULL OR version=?10) AND (?11 IS NULL OR name=?11) AND (?12 IS NULL OR platform=?12) AND (?13 IS NULL OR page=?13) AND {order} LIMIT 50"
     );
     let rows = sqlx::query_as::<_, Event>(&sql)
         .bind(&f.app)
-        .bind(f.window().0)
-        .bind(millis())
+        .bind(start)
+        .bind(end)
         .bind(&f.session)
         .bind(&f.kind)
         .bind(&f.message)

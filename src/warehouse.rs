@@ -104,6 +104,7 @@ impl Warehouse {
 pub struct Filter {
     app: String,
     hours: Option<i64>,
+    breakdown: Option<String>,
 }
 pub async fn totals(
     State(pool): State<SqlitePool>,
@@ -125,10 +126,17 @@ pub async fn totals(
         .collect();
     let now = millis();
     let start = now - p.hours.unwrap_or(24).clamp(1, 720) * 3600000;
-    let sql = format!(
-        "SELECT kind, count() AS total FROM {} FINAL WHERE removed=0 AND app=unhex('{hex}') AND occurred BETWEEN {start} AND {now} GROUP BY kind ORDER BY total DESC FORMAT JSON",
-        ch.table
-    );
+    let sql = if p.breakdown.as_deref() == Some("version") {
+        format!(
+            "SELECT version, count() AS total, countIf(kind='error') AS errors, round(100*errors/total,2) AS rate FROM {} FINAL WHERE removed=0 AND app=unhex('{hex}') AND occurred BETWEEN {start} AND {now} GROUP BY version ORDER BY total DESC LIMIT 100 FORMAT JSON",
+            ch.table
+        )
+    } else {
+        format!(
+            "SELECT kind, count() AS total FROM {} FINAL WHERE removed=0 AND app=unhex('{hex}') AND occurred BETWEEN {start} AND {now} GROUP BY kind ORDER BY total DESC FORMAT JSON",
+            ch.table
+        )
+    };
     let result = ch
         .send(&sql, String::new())
         .await
