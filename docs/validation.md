@@ -1,0 +1,18 @@
+# TraceFinch 1.0.0 本机验证
+
+环境为 macOS x86_64、Rust 1.90、SQLite WAL、Chrome。所有自动化数据写入使用独立临时库。
+
+| 检查 | 覆盖 |
+|---|---|
+| fmt、Clippy、locked 构建 | debug、release，警告视为错误 |
+| smoke.py | 接入、去重、回滚、隔离、重启 |
+| integration.py | 旧库升级、角色权限、暂停、数据质量、指纹、漏斗与留存、MCP stdio、本机模拟 AI |
+| ops.py | Host 限制、过期删除、录屏级联、Webhook 发送与去重 |
+| browser.cjs | Chrome 登录、严格注册、指标切换、390px 宽度、Source Map、rrweb 页面恢复、分析与状态操作 |
+| sdk.cjs | 同级 Web-Tracing 构建产物，真实回环网页跨端口发送 order_submit，XHR 和 sendBeacon 两条路径均入库。package.json 为 2.1.2，载荷 sdkVersion 为 2.1.3，以实测文件为准。 |
+
+## 性能样本
+
+运行 python3 tests/bench.py。4 并发、120 个 HTTP 请求、每批 100 个带独立 UID 的 PV，计入客户端生成 JSON 和 HTTP 开销。单轮实测 10,798 事件/秒，POST P95 114.2 ms。写入结束后连续请求 10 次最近七天报表，中位数 60.5 ms。总量 12,000，PV 12,000，UV 120，会话 120，错误 0。未进行长时间压力测试、混合录屏负载或断电恢复测试。
+
+本机未安装容器引擎。Docker 及 Linux、Windows、Apple Silicon 的打包任务需在相应环境验证。模型测试使用本地模拟响应，未验证真实模型的诊断准确性。SDK 测试未覆盖实际业务站点。

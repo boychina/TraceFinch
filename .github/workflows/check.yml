@@ -1,0 +1,24 @@
+name: check
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked -- -D warnings
+      - run: cargo build --locked
+      - run: python3 tests/smoke.py
+      - run: python3 tests/integration.py
+      - run: python3 tests/ops.py
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          export FINCH_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          docker compose up -d --build
+          curl --retry 15 --retry-connrefused -fsS http://127.0.0.1:17001/health
+          curl -fsS -H "Authorization: Bearer $FINCH_ADMIN_TOKEN" http://127.0.0.1:17001/api/apps
+          curl -fsS http://127.0.0.1:17002/player -o /dev/null
+          docker compose down

@@ -1,0 +1,15 @@
+[package]
+name = "tracefinch"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+axum="0.8"
+tokio={version="1",features=["full"]}
+serde={version="1",features=["derive"]}
+serde_json="1"
+sqlx={version="0.8",default-features=false,features=["runtime-tokio","sqlite","derive"]}
+tower-http={version="0.6",features=["cors"]}
+sha2="0.10"
+subtle="2.6"
+reqwest={version="0.11",default-features=false,features=["json","rustls-tls"]}

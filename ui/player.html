@@ -1,0 +1,42 @@
+<script>
+  window.addEventListener(
+    "message",
+    async e => {
+      if (e.source !== parent) return;
+      try {
+        let events = e.data;
+        if (typeof events === "string") {
+          const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+          const reader = new Blob([bytes(events)])
+            .stream()
+            .pipeThrough(new DecompressionStream("gzip"))
+            .getReader();
+          let encoded = "";
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            encoded += new TextDecoder().decode(value);
+            if (encoded.length > 16000000) throw Error();
+          }
+          events = JSON.parse(new TextDecoder().decode(bytes(encoded)));
+        }
+        if (!Array.isArray(events) || !events.some(x => x.type === 2))
+          throw Error();
+        new (rrwebPlayer.default ?? rrwebPlayer)({
+          target: document.body,
+          props: {
+            events,
+            width: Math.max(270, innerWidth - 20),
+            height: 370,
+            autoPlay: false,
+            UNSAFE_replayCanvas: false
+          }
+        });
+      } catch {
+        document.body.textContent = "录屏无效、过大或缺少完整快照";
+      }
+    },
+    { once: true }
+  );
+</script>
+<body></body>
