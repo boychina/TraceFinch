@@ -11,6 +11,7 @@ jobs:
       - run: python3 tests/smoke.py
       - run: python3 tests/integration.py
       - run: python3 tests/ops.py
+      - run: python3 tests/scale.py
   container:
     runs-on: ubuntu-latest
     steps:

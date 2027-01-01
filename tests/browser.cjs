@@ -129,6 +129,18 @@ const fs = require("node:fs"),
         .getByText(tab, { exact: true })
         .click();
       await p.waitForSelector("#table td");
+      if (tab === "漏斗") {
+        await p
+          .locator("#table button")
+          .first()
+          .click();
+        await p.getByText("访客 · 点击查看时间线").waitFor();
+        await p
+          .locator("#table button")
+          .first()
+          .click();
+        await p.getByText("发生时间 ↑").waitFor();
+      }
       console.log(tab, (await p.innerText("#table")).slice(0, 64));
     }
     const saved = p.waitForResponse(r => r.url().endsWith("/api/issues"));

@@ -1,5 +1,6 @@
 use crate::*;
 use axum::http::StatusCode as Code;
+use futures_util::TryStreamExt;
 use std::collections::{HashMap, HashSet};
 type Reply = Result<Json<Value>, Code>;
 fn db(e: sqlx::Error) -> Code {
@@ -37,36 +38,50 @@ pub async fn insights(State(pool): State<SqlitePool>, Query(p): Query<Params>) -
     }
     let window = p.window.unwrap_or(24).clamp(1, 720) * 3600000;
     let mut tx = pool.begin().await.map_err(db)?;
-    let items=sqlx::query_as::<_,Item>("SELECT visitor,session,kind,name,page,occurred FROM events WHERE app=? AND occurred BETWEEN ? AND ? ORDER BY occurred,id LIMIT 50001").bind(&p.app).bind(start).bind(end).fetch_all(&mut *tx).await.map_err(db)?;
-    if items.len() > 50000 {
-        return Err(Code::PAYLOAD_TOO_LARGE);
-    }
+    // Keep one read snapshot across streaming and issue aggregation.
+    let mut items = sqlx::query_as::<_, Item>(
+        "SELECT visitor,session,kind,name,page,occurred FROM events
+         WHERE app=? AND occurred BETWEEN ? AND ? ORDER BY occurred,id",
+    )
+    .bind(&p.app)
+    .bind(start)
+    .bind(end)
+    .fetch(&mut *tx);
+    let mut scanned = 0u64;
     let mut progress = HashMap::new();
     let mut paths = HashMap::new();
     let mut visitors = HashMap::new();
     let mut names = HashMap::new();
     let mut active = HashMap::new();
     let mut counts = vec![0; steps.len()];
-    for e in &items {
+    while let Some(e) = items.try_next().await.map_err(db)? {
+        scanned += 1;
         if e.kind == "custom" {
-            *names.entry(&e.name).or_insert(0) += 1;
+            *names.entry(e.name.clone()).or_insert(0) += 1;
         }
         if e.kind == "pv"
             && let Some(id) = &e.session
         {
-            let path = paths.entry(id).or_insert_with(Vec::new);
-            if path.last() != Some(&&e.page) {
-                path.push(&e.page)
+            let path = paths.entry(id.clone()).or_insert_with(Vec::new);
+            if path.last() != Some(&e.page) {
+                path.push(e.page)
             }
         }
         let Some(v) = &e.visitor else { continue };
-        let entry = visitors.entry(v).or_insert((0, e.occurred, e.occurred));
+        let entry = visitors
+            .entry(v.clone())
+            .or_insert((0, e.occurred, e.occurred));
         entry.0 += 1;
         entry.2 = e.occurred;
         let day = e.occurred / 86400000;
-        active.entry(v).or_insert_with(HashSet::new).insert(day);
+        active
+            .entry(v.clone())
+            .or_insert_with(HashSet::new)
+            .insert(day);
         // Reverse iteration prevents one event from satisfying two consecutive steps.
-        let times = progress.entry(v).or_insert_with(|| vec![None; steps.len()]);
+        let times = progress
+            .entry(v.clone())
+            .or_insert_with(|| vec![None; steps.len()]);
         for i in (0..steps.len()).rev() {
             if steps[i] != e.kind
                 && !(e.kind == "custom" && steps[i].strip_prefix("custom:") == Some(&e.name))
@@ -87,6 +102,19 @@ pub async fn insights(State(pool): State<SqlitePool>, Query(p): Query<Params>) -
                 times[i] = Some(t);
             }
         }
+    }
+    drop(items);
+    // Return the most recent non-converters at each step, using the full cohort for totals.
+    let mut losses = vec![Vec::new(); steps.len() - 1];
+    for (visitor, times) in progress {
+        let reached = times.iter().take_while(|time| time.is_some()).count();
+        if reached > 0 && reached < steps.len() {
+            losses[reached - 1].push((visitor.clone(), visitors[&visitor].2));
+        }
+    }
+    for group in &mut losses {
+        group.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        group.truncate(20);
     }
     let mut routes = HashMap::new();
     for path in paths.values() {
@@ -116,7 +144,7 @@ pub async fn insights(State(pool): State<SqlitePool>, Query(p): Query<Params>) -
     let rows=sqlx::query_as::<_,(String,String,i64,i64,String)>("SELECT e.fingerprint,max(e.message),count(*),count(DISTINCT visitor),coalesce(i.status,'open') FROM events e LEFT JOIN issues i ON i.app=e.app AND i.fingerprint=e.fingerprint WHERE e.app=? AND e.kind='error' AND occurred BETWEEN ? AND ? GROUP BY e.fingerprint ORDER BY 3 DESC LIMIT 50").bind(&p.app).bind(start).bind(end).fetch_all(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
     Ok(Json(
-        json!({"paths":routes,"visitors":visitors,"custom":names,"steps":steps,"counts":counts,"retention":retention,"issues":rows}),
+        json!({"scanned":scanned,"losses":losses,"paths":routes,"visitors":visitors,"custom":names,"steps":steps,"counts":counts,"retention":retention,"issues":rows}),
     ))
 }
 #[derive(Deserialize)]

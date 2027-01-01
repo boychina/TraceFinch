@@ -450,7 +450,7 @@
       </section>
     </div>
     <footer class="row">
-      <span class="grow">TraceFinch 1.0.0 · SQLite 本地存储</span
+      <span class="grow">TraceFinch 1.1.0 · SQLite 本地存储</span
       ><button id="demo">生成演示应用</button>
     </footer>
   </main>
@@ -531,7 +531,7 @@
           {
             403: "采集已暂停、应用未注册或权限不足",
             409: "应用已存在",
-            413: "超过 5 万事件或请求过大，请缩短时间范围",
+            413: "请求过大，请减少单批事件数量",
             501: "未配置 AI 服务",
             502: "模型服务请求失败"
           }[r.status] || "请求失败 " + r.status
@@ -839,15 +839,40 @@
         }
         const rate = (a, b) => (b ? ((a * 100) / b).toFixed(1) + "%" : "—");
         if (key === "funnel") {
-          row(["事件", "访客", "相对首步", "相对上步"], "th");
-          x.steps.forEach((step, i) =>
+          $("title").textContent =
+            "转化漏斗 · 已分析 " + x.scanned.toLocaleString() + " 条事件";
+          row(["事件", "访客", "相对首步", "相对上步", "未进入下一步"], "th");
+          x.steps.forEach((step, i) => {
+            const group = x.losses[i];
+            const count = x.counts[i] - x.counts[i + 1];
+            const detail = group?.length
+              ? action(count + " 人 · 查看", () => {
+                  $("title").textContent =
+                    step +
+                    " → " +
+                    x.steps[i + 1] +
+                    " · " +
+                    count +
+                    " 人未转化，显示最近 " +
+                    group.length +
+                    " 人";
+                  $("table").replaceChildren();
+                  $("back").hidden = false;
+                  row(["访客 · 点击查看时间线", "最近活跃"], "th");
+                  for (const [visitor, last] of group)
+                    row([link(visitor.slice(0, 10), { visitor }), date(last)]);
+                })
+              : group
+              ? "0"
+              : "—";
             row([
               step,
               x.counts[i],
               rate(x.counts[i], x.counts[0]),
-              rate(x.counts[i], x.counts[i - 1])
-            ])
-          );
+              rate(x.counts[i], x.counts[i - 1]),
+              detail
+            ]);
+          });
         }
         if (key === "retention") {
           row(

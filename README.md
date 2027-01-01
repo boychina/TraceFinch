@@ -1,4 +1,4 @@
-# TraceFinch · 迹雀 v1.0.0
+# TraceFinch · 迹雀 v1.1.0
 
 本机单用户的 Web-Tracing 事件分析工具。Rust + Axum + SQLx，内嵌中文控制台。运行无需 Node、Java、Docker 或独立数据库。SQLite 随程序编译，HTTP 客户端使用 rustls。
 
@@ -57,7 +57,9 @@
 - 录屏默认不存储。确认 SDK 已脱敏后以 FINCH_REPLAY=1 启动，接收 recordscreen 的 rrweb 数组或 Web-Tracing 压缩字符串。事件内容前的 ▶ 打开播放器。播放器使用独立的随机回环端口，限制外部资源，因此样式和图像可能不完整。压缩数据解压后内层 Base64 最多 16 MB。关闭开关不会删除已存录屏。
 - 自定义事件按 eventName（回退 eventId）计数。漏斗支持 2 至 8 步，例如 pv,click,custom:paid。按访客跨会话去重，允许中间事件，所有步骤均需在选定时段和首步起算的 1 至 720 小时窗口内。缺访客标识不计入漏斗和留存。
 - D1/D7/D14 按选定时段内首次活跃 UTC 日计算，观察日完整结束才进入分母，回访指目标 UTC 日出现任意事件。不是历史首次注册留存，建议选 30 天。
-- GET /api/insights?app=shop&hours=168&steps=pv,click,custom:paid&window=24 计算以上行为统计。窗口超过 5 万事件返回 413，请缩短时段。概览、事件分页、版本调查独立于此限制。
+- GET /api/insights?app=shop&hours=168&steps=pv,click,custom:paid&window=24 计算以上行为统计。按时间顺序流式读取整个窗口，不再截断到 5 万条。内存需求仍随访客数、会话路径长度和自定义事件种类增长。概览、事件分页、版本调查独立于此限制。
+
+在「漏斗」中点击「未进入下一步」人数，可查看按最近活跃排序的前 20 位访客和各自的事件时间线。人数统计覆盖完整查询窗口。未转化包含仍在等待后续事件的访客，请结合转化窗口解读。API 字段 scanned 表示扫描事件数，losses 按步骤返回访客散列和最近活跃毫秒时间戳。
 
 ## MCP 与 AI
 
@@ -111,6 +113,7 @@ Webhook 示例载荷为 {"app":"shop","errors":12,"threshold":10,"windowSeconds"
 ### 补充验证
 
     python3 tests/ops.py
+    python3 tests/scale.py
     node tests/sdk.cjs
     cargo build --release --locked
     python3 tests/bench.py
