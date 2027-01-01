@@ -440,6 +440,22 @@
             custom:paid。</small
           >
         </div>
+        <div id="releases" hidden>
+          <div class="row">
+            <label
+              >基准版本
+              <select id="baseline"></select></label
+            ><label
+              >目标版本
+              <select id="target"></select></label
+            ><button id="compare">对比</button>
+          </div>
+          <p id="signal"></p>
+          <small
+            >默认按时间范围内首次出现时间选择版本。P75 增长 ≥ 20% 且两组各至少
+            20 个样本时提示回归，CLS 无单位，其他值为毫秒。</small
+          >
+        </div>
         <div id="investigation" hidden>
           <button id="ai">发送版本汇总给 AI 调查</button>
           <p id="aiResult"></p>
@@ -450,7 +466,7 @@
       </section>
     </div>
     <footer class="row">
-      <span class="grow">TraceFinch 1.1.0 · SQLite 本地存储</span
+      <span class="grow">TraceFinch 1.2.0 · SQLite 本地存储</span
       ><button id="demo">生成演示应用</button>
     </footer>
   </main>
@@ -502,6 +518,7 @@
         custom: "自定义事件",
         funnel: "漏斗",
         retention: "留存",
+        releases: "性能与回归",
         investigate: "版本调查"
       };
     let data,
@@ -780,7 +797,71 @@
       if (!more) $("table").replaceChildren();
       $("extras").hidden = detail || key !== "funnel";
       $("investigation").hidden = key !== "investigate";
-      if (!detail && key === "investigate") {
+      $("releases").hidden = detail || key !== "releases";
+      if (!detail && key === "releases") {
+        const app = $("app").value;
+        const saved = releaseChoice.get(app);
+        const x = await api("/api/releases?" + query(saved || {}));
+        if (id !== revision) return;
+        for (const side of ["target", "baseline"]) {
+          const sel = $(side);
+          sel.replaceChildren(
+            ...x.versions
+              .filter(v => side === "target" || v[0])
+              .map(v => new Option(v[0] || "未标记", v[0]))
+          );
+          if (side === "baseline") sel.prepend(new Option("自动选择", ""));
+          sel.value = x[side] ?? "";
+        }
+        const pct = n => (n * 100).toFixed(1) + "%";
+        const sess = v => x.versions.find(r => r[0] === v);
+        const ratio = v => {
+          const r = sess(v);
+          return r && r[1]
+            ? pct(r[2] / r[1]) + " (" + r[2] + "/" + r[1] + ")"
+            : "—";
+        };
+        $("signal").textContent =
+          "异常会话率 · 基准 " +
+          ratio(x.baseline) +
+          " → 目标 " +
+          ratio(x.target);
+        row(["指标", "样本数", "P50", "P75", "P95", "基准 P75", "变化"], "th");
+        const number = v =>
+          v === undefined ? "—" : Number(v.toFixed(3)).toLocaleString();
+        for (const [
+          name,
+          { baseline: b, target: t, delta = null, regression: warn }
+        ] of Object.entries(x.metrics)) {
+          row([
+            name,
+            t?.n || 0,
+            number(t?.p50),
+            number(t?.p75),
+            number(t?.p95),
+            number(b?.p75),
+            delta === null ? "—" : (warn ? "回归提示 · " : "") + pct(delta)
+          ]);
+          if (warn) $("table").lastChild.style.color = "#be421b";
+        }
+        if (!Object.keys(x.metrics).length)
+          row(["没有性能样本，请上报 performance 事件"]);
+        if (x.baseline && x.target) {
+          row(["仅目标版本出现的错误", "次数", "异常会话", "示例页面"], "th");
+          for (const [fp, n, u, page] of x.newIssues)
+            row([
+              link(fp || "未知错误", {
+                fingerprint: fp,
+                version: x.target,
+                kind: "error"
+              }),
+              n,
+              u,
+              page || "—"
+            ]);
+          if (!x.newIssues.length) row(["未发现新增错误"]);
+        } else row(["需两个带版本号的版本才能检测回归"]);
+      } else if (!detail && key === "investigate") {
         const run = async ai => {
           $("aiResult").textContent = "调查中…";
           try {
@@ -975,15 +1056,34 @@
       }
       $("none").hidden = $("table").rows.length > 1;
     }
+    const releaseChoice = new Map();
+    $("compare").onclick = () => {
+      const target = $("target").value,
+        baseline = $("baseline").value;
+      if (baseline && target === baseline) {
+        $("signal").textContent = "请选择不同版本";
+        return;
+      }
+      releaseChoice.set(
+        $("app").value,
+        baseline ? { target, baseline } : { target }
+      );
+      show("releases");
+    };
     $("more").onclick = () => show(tab, filter, true);
     $("back").onclick = () => show(tab);
-    for (let id of ["app", "hours"]) $(id).onchange = () => load();
+    for (let id of ["app", "hours"])
+      $(id).onchange = () => {
+        releaseChoice.clear();
+        load();
+      };
     $("reload").onclick = () => load();
     $("help").onclick = () => {
       $("snippet").textContent = JSON.stringify(
         {
           appCode: $("app").value || "my-web",
           appName: $("app").value || "My Web",
+          ext: { appVersion: "1.0.0" },
           dsn: location.origin + "/trackweb"
         },
         null,
@@ -1014,11 +1114,26 @@
               5000 +
               j * 900,
             triggerPageUrl: ["/", "/", "/checkout", "/checkout", "/orders"][j],
-            errMessage: "Checkout timeout",
+            appVersion: i % 2 ? "2.0" : "1.0",
+            errMessage: i % 2 ? "Checkout timeout" : "Cart unavailable",
             eventUid: now + "-" + i + "-" + j,
             sessionId: now + "-" + i,
             sdkUserUuid: "user" + (i % 47)
           });
+      for (let i = 0; i < 80; i++) {
+        const current = i % 2 === 1;
+        eventInfo.push({
+          eventType: "performance",
+          eventId: "page",
+          appVersion: current ? "2.0" : "1.0",
+          loadon: 900 + i * 4 + (current ? 520 : 0),
+          ttfb: 100 + i,
+          triggerTime: now - (current ? 1000 : 2000),
+          sessionId: now + "-" + i,
+          sdkUserUuid: "user" + (i % 47),
+          triggerPageUrl: "/"
+        });
+      }
       if (!Array.from($("app").options).some(o => o.value === appCode)) {
         await post("/api/apps", { app: appCode });
       }

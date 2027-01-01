@@ -1,4 +1,4 @@
-# TraceFinch · 迹雀 v1.1.0
+# TraceFinch · 迹雀 v1.2.0
 
 本机单用户的 Web-Tracing 事件分析工具。Rust + Axum + SQLx，内嵌中文控制台。运行无需 Node、Java、Docker 或独立数据库。SQLite 随程序编译，HTTP 客户端使用 rustls。
 
@@ -22,7 +22,7 @@
 
 在原有初始化参数中设置 appCode、appName 和 dsn，保留自己的其他配置。
 
-    { appCode: 'shop', appName: 'Shop', dsn: 'http://127.0.0.1:17001/trackweb' }
+    { appCode: 'shop', appName: 'Shop', ext: { appVersion: '2.0' }, dsn: 'http://127.0.0.1:17001/trackweb' }
 
 浏览页面并等 SDK 刷新缓冲区后，刷新控制台，选择 shop。也可手动发送一次：
 
@@ -61,9 +61,21 @@
 
 在「漏斗」中点击「未进入下一步」人数，可查看按最近活跃排序的前 20 位访客和各自的事件时间线。人数统计覆盖完整查询窗口。未转化包含仍在等待后续事件的访客，请结合转化窗口解读。API 字段 scanned 表示扫描事件数，losses 按步骤返回访客散列和最近活跃毫秒时间戳。
 
+## 性能与回归
+
+在应用发布时写入 ext.appVersion。也可以直接发送事件或 baseInfo 的 appVersion。进入「性能与回归」，选定基准和目标后点击「对比」。默认按窗口内首次出现时间倒序选择两个有版本号的版本，版本号不按语义排序。没有版本号时仍可查看性能分布。
+
+    curl -i http://127.0.0.1:17001/trackweb -H 'Content-Type: application/json' \
+      -d '{"baseInfo":{"appCode":"shop","ext":{"appVersion":"2.0"}},"eventInfo":[{"eventType":"performance","eventId":"page","ttfb":148,"loadon":1080,"cls":0.05}]}'
+
+- 支持 performance 事件的 loadon、tti、ttfb、fmp、dns、tcp、lcp、inp、cls、fcp，以及 resource 和 server 的 duration。只统计实际传入的非负有限值。CLS 无单位，其余为毫秒。旧版未保存的值不会回填。
+- GET /api/releases?app=shop&hours=168&baseline=1.0&target=2.0 与 MCP releases 返回样本数及 P50、P75、P95，使用排序后向上取整的秩。基准 P75 大于零才计算相对变化，两组各至少 20 个样本且 P75 增长至少 20% 时标记回归。此规则用于筛选线索，不代表统计显著性。
+- 异常会话率按各版本有标识的会话去重。仅在目标版本出现的错误按受影响会话数排序，最多显示 20 组。点击错误进入目标版本事件，再查看对应会话。结果取决于筛选时段、流量分布和指纹，不直接说明发布导致了问题。
+- 点击生成演示应用会追加两个带版本号的样本组，可手动选择 1.0 和 2.0 体验。启用 Webhook 后请注意演示事件也会触发告警。
+
 ## MCP 与 AI
 
-先运行 HTTP 服务，再在 MCP 客户端注册 stdio 进程，command 为构建产物的绝对路径，args 为 ["mcp"]。FINCH_PORT 应与服务一致。若开启鉴权，请在客户端为 FINCH_MCP_TOKEN 设置只读令牌。支持 apps、report、insights、events 四个只读工具。events 包含错误文本和堆栈，请仅授权可信客户端。
+先运行 HTTP 服务，再在 MCP 客户端注册 stdio 进程，command 为构建产物的绝对路径，args 为 ["mcp"]。FINCH_PORT 应与服务一致。若开启鉴权，请在客户端为 FINCH_MCP_TOKEN 设置只读令牌。支持 apps、report、insights、events、releases 五个只读工具。events 包含错误文本和堆栈，请仅授权可信客户端。
 
     target/debug/tracefinch mcp
 
@@ -114,6 +126,7 @@ Webhook 示例载荷为 {"app":"shop","errors":12,"threshold":10,"windowSeconds"
 
     python3 tests/ops.py
     python3 tests/scale.py
+    python3 tests/releases.py
     node tests/sdk.cjs
     cargo build --release --locked
     python3 tests/bench.py

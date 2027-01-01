@@ -45,6 +45,7 @@ const { chromium } = require("playwright-core"),
             dsn: url + "/trackweb",
             appCode: app,
             appName: "SDK test",
+            ext: { appVersion: "release-test" },
             sendTypeByXmlBody: xhr,
             cacheWatingTime: 100
           });
@@ -61,7 +62,12 @@ const { chromium } = require("playwright-core"),
         await page.waitForTimeout(100);
       }
       assert(
-        events.some(e => e.kind === "custom" && e.name === "order_submit"),
+        events.some(
+          e =>
+            e.kind === "custom" &&
+            e.name === "order_submit" &&
+            e.version === "release-test"
+        ),
         JSON.stringify(events)
       );
       assert(sent.includes(xhr ? "xhr" : "ping"));

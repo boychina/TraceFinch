@@ -12,6 +12,7 @@ jobs:
       - run: python3 tests/integration.py
       - run: python3 tests/ops.py
       - run: python3 tests/scale.py
+      - run: python3 tests/releases.py
   container:
     runs-on: ubuntu-latest
     steps:

@@ -128,12 +128,23 @@ pub async fn post(State(pool): State<SqlitePool>, bytes: Bytes) -> Result<Json<V
         };
         let result=sqlx::query("INSERT INTO events(app,uid,kind,name,visitor,session,page,message,version,occurred,received,platform,stack,fingerprint)
              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app,uid) DO NOTHING")
-            .bind(app).bind(field(e,"eventUid").map(|s|digest(app,s))).bind(kind)
+            .bind(app).bind(field(e,"eventUid").map(|s|digest(app,s))).bind(&kind)
             .bind(clip(name,128)).bind(visitor).bind(session).bind(clip(page,512))
-            .bind(clip(msg,512)).bind(clip(get("appVersion").or_else(||get("version")).unwrap_or(""),80))
+            .bind(clip(msg,512)).bind(clip(get("appVersion").or_else(||get("version")).or_else(||field(&base["ext"],"appVersion")).unwrap_or(""),80))
             .bind(ts).bind(now).bind(clip(get("platform").unwrap_or(""),80)).bind(stack).bind(fingerprint)
             .execute(&mut *tx).await.map_err(db_err)?;
         inserted += result.rows_affected();
+        if result.rows_affected() == 1 && kind == "performance" {
+            for (metric, value) in releases::samples(e) {
+                sqlx::query("INSERT INTO timings(event_id,metric,value) VALUES(?,?,?)")
+                    .bind(result.last_insert_rowid())
+                    .bind(metric)
+                    .bind(value)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+            }
+        }
         if result.rows_affected() == 1
             && env::var("FINCH_REPLAY").as_deref() == Ok("1")
             && (e["recordscreen"].is_array() || e["recordscreen"].is_string())

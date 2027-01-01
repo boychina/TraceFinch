@@ -13,6 +13,7 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let tools = [
         ("apps", "列出应用"),
+        ("releases", "版本对比、性能分位数与新增错误"),
         ("report", "概览及数据质量"),
         ("insights", "路径、留存、问题与漏斗"),
         ("events", "近期事件，可筛选会话"),
@@ -35,7 +36,7 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             "ping" => out["result"] = json!({}),
             "tools/list" => {
                 out["result"] = json!({"tools":tools.iter().map(|(n,d)|{
- let schema=if *n=="apps"{json!({"type":"object","properties":{}})}else{json!({"type":"object","properties":{"app":{"type":"string"},"hours":{"type":"integer"},"steps":{"type":"string"},"session":{"type":"string"}},"required":["app"]})};
+ let schema=if *n=="apps"{json!({"type":"object","properties":{}})}else{json!({"type":"object","properties":{"app":{"type":"string"},"hours":{"type":"integer"},"steps":{"type":"string"},"session":{"type":"string"},"target":{"type":"string"},"baseline":{"type":"string"},"version":{"type":"string"}},"required":["app"]})};
  json!({"name":n,"description":d,"inputSchema":schema})
  }).collect::<Vec<_>>()})
             }

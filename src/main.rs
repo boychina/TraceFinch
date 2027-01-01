@@ -3,6 +3,7 @@ mod analytics;
 mod ingest;
 mod mcp;
 mod ops;
+mod releases;
 mod report;
 use axum::{
     Json, Router,
@@ -86,9 +87,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("CREATE INDEX IF NOT EXISTS received_idx ON events(received)")
         .execute(&mut *tx)
         .await?;
+    sqlx::raw_sql("CREATE TABLE IF NOT EXISTS timings(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,metric TEXT NOT NULL,value REAL NOT NULL,PRIMARY KEY(event_id,metric));
+    CREATE INDEX IF NOT EXISTS error_version ON events(app,version,fingerprint,occurred) WHERE kind='error';").execute(&mut *tx).await?;
     tx.commit().await?;
     let console = Router::new()
         .route("/api/apps", get(report::apps).post(access::change))
+        .route("/api/releases", get(releases::compare))
         .route("/api/report", get(report::report))
         .route("/api/events", get(report::events))
         .route(

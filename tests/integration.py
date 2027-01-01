@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Model) a
                        env=dict(env,FINCH_PORT=url.split(":")[-1],FINCH_MCP_TOKEN=viewer),
                        input="".join(json.dumps(r)+"\n" for r in requests).encode())
             replies = list(map(json.loads,result.splitlines()))
-            assert len(replies[1]["result"]["tools"]) == 4
+            assert len(replies[1]["result"]["tools"]) == 5
             assert json.loads(replies[2]["result"]["content"][0]["text"])["totals"]==report["totals"]
             assert replies[3]["error"]["code"] == -32602
         finally:

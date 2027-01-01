@@ -1,3 +1,9 @@
+# TraceFinch 1.2.0
+
+- 新增性能与回归页，支持两版本分位数、异常会话率对比及目标版本独有错误下钻。
+- 新增 GET /api/releases、MCP releases 和事件版本过滤，兼容 Web-Tracing ext.appVersion。
+- 新建 timings 表和错误查询索引，已有事件无性能样本时不推算历史值。
+
 # TraceFinch 1.1.0
 
 - 行为分析按时间顺序流式读取，移除 5 万事件限制，增加 100,001 条事件回归测试。

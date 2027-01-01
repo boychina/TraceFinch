@@ -23,6 +23,7 @@ pub struct Filter {
     message: Option<String>,
     fingerprint: Option<String>,
     visitor: Option<String>,
+    version: Option<String>,
 }
 impl Filter {
     fn window(&self) -> (i64, i64) {
@@ -117,7 +118,7 @@ pub async fn events(State(pool): State<SqlitePool>, Query(f): Query<Filter>) -> 
         "SELECT *,EXISTS(SELECT 1 FROM recordings WHERE event_id=events.id) AS recorded
        FROM events WHERE app=?1 AND occurred BETWEEN ?2 AND ?3 AND (?4 IS NULL OR session=?4)
        AND (?5 IS NULL OR kind=?5) AND (?6 IS NULL OR message=?6) AND (?7 IS NULL OR fingerprint=?7)
-       AND (?8 IS NULL OR visitor=?8) AND {order} LIMIT 50"
+       AND (?8 IS NULL OR visitor=?8) AND (?10 IS NULL OR version=?10) AND {order} LIMIT 50"
     );
     let rows = sqlx::query_as::<_, Event>(&sql)
         .bind(&f.app)
@@ -129,6 +130,7 @@ pub async fn events(State(pool): State<SqlitePool>, Query(f): Query<Filter>) -> 
         .bind(&f.fingerprint)
         .bind(&f.visitor)
         .bind(f.before.unwrap_or(if timeline { 0 } else { i64::MAX }))
+        .bind(&f.version)
         .fetch_all(&pool)
         .await
         .map_err(fail)?;

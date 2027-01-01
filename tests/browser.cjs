@@ -97,7 +97,7 @@ const fs = require("node:fs"),
       .waitFor();
     await p.click("#detail button");
     await p.click("#demo");
-    await p.waitForSelector("text=280");
+    await p.waitForSelector("text=360");
     await p
       .locator("#cards button")
       .last()
@@ -121,6 +121,7 @@ const fs = require("node:fs"),
       "自定义事件",
       "漏斗",
       "留存",
+      "性能与回归",
       "版本调查",
       "错误分组"
     ]) {
@@ -129,6 +130,25 @@ const fs = require("node:fs"),
         .getByText(tab, { exact: true })
         .click();
       await p.waitForSelector("#table td");
+      if (tab === "性能与回归") {
+        await p.selectOption("#target", "2.0");
+        await p.selectOption("#baseline", "1.0");
+        await p.click("#compare");
+        await p
+          .locator("#table")
+          .getByText(/回归提示/)
+          .first()
+          .waitFor();
+        await p
+          .locator("#table button")
+          .first()
+          .click();
+        await p
+          .locator("#table td")
+          .getByText("2.0", { exact: true })
+          .first()
+          .waitFor();
+      }
       if (tab === "漏斗") {
         await p
           .locator("#table button")
@@ -144,7 +164,10 @@ const fs = require("node:fs"),
       console.log(tab, (await p.innerText("#table")).slice(0, 64));
     }
     const saved = p.waitForResponse(r => r.url().endsWith("/api/issues"));
-    await p.selectOption("#table select", "resolved");
+    await p
+      .locator("#table select")
+      .first()
+      .selectOption("resolved");
     assert((await saved).ok());
     await p.click("#toggle");
     await p.waitForSelector("text=恢复采集");
