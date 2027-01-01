@@ -7,10 +7,15 @@ use axum::{
 };
 use subtle::ConstantTimeEq;
 
+#[derive(Clone, Deserialize, serde::Serialize)]
+pub struct Member {
+    pub name: String,
+    pub role: String,
+    pub token: String,
+}
 #[derive(Clone)]
 pub struct Access {
-    admin: Option<String>,
-    viewer: Option<String>,
+    members: Vec<Member>,
 }
 impl Access {
     pub fn from_env() -> Self {
@@ -30,7 +35,42 @@ impl Access {
             viewer.is_none() || (admin.is_some() && viewer != admin),
             "Viewer requires a distinct admin token"
         );
-        Self { admin, viewer }
+        let mut members = Vec::new();
+        if let Some(token) = admin {
+            members.push(Member {
+                name: "admin".into(),
+                role: "admin".into(),
+                token,
+            })
+        }
+        if let Some(token) = viewer {
+            members.push(Member {
+                name: "viewer".into(),
+                role: "viewer".into(),
+                token,
+            })
+        }
+        if let Ok(raw) = env::var("FINCH_MEMBERS") {
+            members = serde_json::from_str(&raw).expect("Bad member configuration");
+            assert!(
+                !members.is_empty(),
+                "FINCH_MEMBERS requires at least one member"
+            );
+            let mut names = std::collections::HashSet::new();
+            let mut tokens = std::collections::HashSet::new();
+            for m in &members {
+                assert!(
+                    !m.name.trim().is_empty()
+                        && matches!(m.role.as_str(), "viewer" | "editor" | "admin")
+                        && names.insert(m.name.as_str())
+                        && m.token.len() >= 16
+                        && m.token.bytes().all(|c| c.is_ascii_graphic())
+                        && tokens.insert(m.token.as_str()),
+                    "Invalid FINCH_MEMBERS: unique names, roles viewer/editor/admin, distinct printable ASCII tokens of at least 16 characters"
+                );
+            }
+        }
+        Self { members }
     }
 }
 pub async fn authorize(
@@ -44,14 +84,34 @@ pub async fn authorize(
         .and_then(|h| h.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    let matches = |s: &String| bool::from(s.as_bytes().ct_eq(supplied.as_bytes()));
-    let admin = access.admin.as_ref().is_none_or(matches);
-    if !admin && !access.viewer.as_ref().is_some_and(matches) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    if req.method() != Method::GET && !admin {
+    let member = if access.members.is_empty() {
+        Member {
+            name: "local".into(),
+            role: "admin".into(),
+            token: String::new(),
+        }
+    } else {
+        let matched = access
+            .members
+            .iter()
+            .find(|m| bool::from(m.token.as_bytes().ct_eq(supplied.as_bytes())))
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        Member {
+            name: matched.name.clone(),
+            role: matched.role.clone(),
+            token: String::new(),
+        }
+    };
+    let admin = member.role == "admin";
+    let edit = member.role == "editor"
+        && matches!(
+            req.uri().path(),
+            "/api/issues" | "/api/notes" | "/api/panels" | "/api/catalog"
+        );
+    if req.method() != Method::GET && !admin && !edit {
         return Err(StatusCode::FORBIDDEN);
     }
+    req.extensions_mut().insert(member);
     req.extensions_mut().insert(admin);
     let mut response = next.run(req).await;
     response

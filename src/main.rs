@@ -1,10 +1,14 @@
 mod access;
 mod analytics;
+mod digest;
 mod ingest;
 mod mcp;
 mod ops;
 mod releases;
 mod report;
+mod teams;
+mod warehouse;
+mod workspace;
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -37,6 +41,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::args().nth(1).as_deref() == Some("--version") {
         println!("TraceFinch {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if let Ok(file) = env::var("FINCH_TEAMS") {
+        return teams::run(&file).await;
     }
     let access = access::Access::from_env();
     let policy = ops::Policy::read()?;
@@ -89,16 +96,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::raw_sql("CREATE TABLE IF NOT EXISTS timings(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,metric TEXT NOT NULL,value REAL NOT NULL,PRIMARY KEY(event_id,metric));
     CREATE INDEX IF NOT EXISTS error_version ON events(app,version,fingerprint,occurred) WHERE kind='error';").execute(&mut *tx).await?;
+    sqlx::raw_sql(include_str!("v20.sql"))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
+    let warehouse = warehouse::Warehouse::open(&pool)
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     let console = Router::new()
+        .route("/api/warehouse",get(warehouse::totals))
+        .route("/api/daily",get(digest::daily))
+        .layer(axum::Extension(warehouse.clone()))
+        .route("/api/catalog",get(workspace::catalog).post(workspace::define))
+        .route("/api/panels",get(workspace::panels).post(workspace::save_panel))
+        .route("/api/notes",get(workspace::notes).post(workspace::note))
+        .route("/api/deployments",get(workspace::builds).post(workspace::deploy).layer(axum::extract::DefaultBodyLimit::max(16*1024*1024)))
         .route("/api/apps", get(report::apps).post(access::change))
         .route("/api/releases", get(releases::compare))
         .route("/api/report", get(report::report))
         .route("/api/events", get(report::events))
         .route(
             "/api/me",
-            get(|axum::Extension(admin): axum::Extension<bool>| async move {
-                Json(json!({"admin":admin}))
+            get(|axum::Extension(admin): axum::Extension<bool>,axum::Extension(m):axum::Extension<access::Member>| async move {
+                Json(json!({"admin":admin,"name":m.name,"role":m.role,"team":env::var("FINCH_TEAM").ok(),"dsn":env::var("FINCH_WRITE_KEY").map(|k|format!("/collect/{k}")).unwrap_or("/trackweb".into())}))
             }),
         )
         .route("/api/insights", get(analytics::insights))
@@ -127,9 +147,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("replay: {e}")
         }
     });
-    let app = Router::new()
-        .route("/trackweb", collect.clone())
-        .route("/api/trackweb", collect)
+    let write_key = env::var("FINCH_WRITE_KEY").ok();
+    if let Some(key) = &write_key
+        && (key.len() < 16
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
+    {
+        return Err("FINCH_WRITE_KEY requires at least 16 characters of [A-Za-z0-9_-]".into());
+    }
+    let ingress = if let Some(key) = write_key {
+        Router::new().route(&format!("/collect/{key}"), collect)
+    } else {
+        Router::new()
+            .route("/trackweb", collect.clone())
+            .route("/api/trackweb", collect)
+    };
+    let app = ingress
         .layer(CorsLayer::permissive())
         .route(
             "/",
@@ -151,6 +185,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(axum::middleware::from_fn(guard))
         .with_state(pool.clone());
     let listener = tokio::net::TcpListener::bind((host, port)).await?;
+    let daily = tokio::spawn(digest::run(pool.clone()));
+    let mirror = warehouse.map(|w| tokio::spawn(w.run(pool.clone())));
     let worker = tokio::spawn(ops::monitor(pool.clone(), policy));
     println!("TraceFinch http://{} • {}", listener.local_addr()?, path);
     axum::serve(listener, app)
@@ -158,6 +194,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
+    daily.abort();
+    if let Some(m) = mirror {
+        m.abort()
+    }
     worker.abort();
     pool.close().await;
     Ok(())

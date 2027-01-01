@@ -57,7 +57,7 @@ const fs = require("node:fs"),
     await p.waitForSelector("#toggle");
     const res = await p.request.post(url + "/trackweb", {
       data: {
-        baseInfo: { appCode: "A", sessionId: "s" },
+        baseInfo: { appCode: "A", sessionId: "s", appVersion: "v2" },
         eventInfo: [
           {
             eventType: "error",
@@ -69,8 +69,20 @@ const fs = require("node:fs"),
       }
     });
     assert(res.ok());
+    const uploaded = await p.request.post(url + "/api/deployments", {
+      headers: { Authorization: "Bearer admin-test-123456" },
+      data: {
+        app: "A",
+        version: "v2",
+        revision: "abc",
+        asset: "a.js",
+        map: { version: 3, sources: ["auto.ts"], names: [], mappings: "AAAA" }
+      }
+    });
+    assert(uploaded.ok());
     await p.click("#reload");
     await p.click("#table button");
+    await p.waitForSelector("text=auto.ts:1:1");
     await p.setInputFiles("#map", {
       name: "a.map",
       mimeType: "application/json",
@@ -169,6 +181,60 @@ const fs = require("node:fs"),
       .first()
       .selectOption("resolved");
     assert((await saved).ok());
+    await p
+      .getByText("备注", { exact: true })
+      .first()
+      .click();
+    await p.fill("#editForm textarea", "verified");
+    const save = async () => {
+      await p.click("#editForm button");
+      await p.waitForSelector("#editor", { state: "hidden" });
+    };
+    await save();
+    await p
+      .getByText("备注", { exact: true })
+      .first()
+      .click();
+    await p
+      .locator("#prior")
+      .getByText(/verified/)
+      .waitFor();
+    await p.click("#editor > button");
+    const tab = async name =>
+      p
+        .locator("#tabs")
+        .getByText(name, { exact: true })
+        .click();
+    await tab("埋点字典");
+    await p.click("#tools button");
+    await p.fill("[name=name]", "refund");
+    await p.fill("[name=fields]", JSON.stringify({ amount: "number" }));
+    await save();
+    await p
+      .locator("#table")
+      .getByText("refund")
+      .waitFor();
+    await tab("分群看板");
+    await p.click("#tools button");
+    await p.fill("[name=title]", "Version A");
+    await p.fill("[name=version]", "2.0");
+    await save();
+    await p.getByText("Version A", { exact: true }).click();
+    await p
+      .locator("#table td")
+      .getByText("2.0", { exact: true })
+      .first()
+      .waitFor();
+    await tab("应用日报");
+    await p
+      .locator("#table")
+      .getByText("查看", { exact: true })
+      .first()
+      .waitFor();
+    await tab("发布记录");
+    await p.getByText("登记发布", { exact: true }).waitFor();
+    await tab("数据仓库");
+    await p.getByText(/当前使用 SQLite/).waitFor();
     await p.click("#toggle");
     await p.waitForSelector("text=恢复采集");
     assert.deepStrictEqual(errors, []);

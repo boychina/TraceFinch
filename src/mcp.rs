@@ -12,6 +12,9 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let tools = [
+        ("catalog", "埋点字典与校验结果"),
+        ("daily", "日报和异常集中页面"),
+        ("panels", "团队分群看板"),
         ("apps", "列出应用"),
         ("releases", "版本对比、性能分位数与新增错误"),
         ("report", "概览及数据质量"),

@@ -13,6 +13,8 @@ jobs:
       - run: python3 tests/ops.py
       - run: python3 tests/scale.py
       - run: python3 tests/releases.py
+      - run: python3 tests/v2.py
+      - run: python3 tests/v2_infra.py
   container:
     runs-on: ubuntu-latest
     steps:
@@ -24,3 +26,18 @@ jobs:
           curl -fsS -H "Authorization: Bearer $FINCH_ADMIN_TOKEN" http://127.0.0.1:17001/api/apps
           curl -fsS http://127.0.0.1:17002/player -o /dev/null
           docker compose down
+  clickhouse:
+    runs-on: ubuntu-latest
+    services:
+      analytics:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_PASSWORD: ephemeral-ci-only
+        ports:
+          - 8123:8123
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked
+      - run: python3 tests/clickhouse.py
+        env:
+          CLICKHOUSE_PASSWORD: ephemeral-ci-only

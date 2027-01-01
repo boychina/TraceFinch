@@ -370,6 +370,39 @@
         font-size: 12px;
       }
     }
+    #editForm label {
+      display: grid;
+      gap: 5px;
+      margin: 12px 0;
+    }
+    textarea {
+      border: 1px solid #ccd5df;
+      padding: 10px;
+      border-radius: 8px;
+      font: inherit;
+    }
+    #editError {
+      color: #ae3719;
+    }
+    #tools {
+      margin: 8px 0 14px;
+      color: #54667a;
+    }
+    #prior {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #table td {
+      max-width: 340px;
+    }
+    #tabs {
+      border-bottom: 1px solid #dae3ee;
+      padding-bottom: 10px;
+    }
+    #identity {
+      font-size: 12px;
+      color: #59718a;
+    }
   </style>
   <header>
     <svg width="36" height="36" viewBox="0 0 40 40">
@@ -386,7 +419,7 @@
   </header>
   <main>
     <div class="row">
-      <h1 class="grow">应用概览</h1>
+      <h1 class="grow">应用概览 <span id="identity"></span></h1>
       <span id="health"></span>
       <select id="hours" aria-label="时间"
         ><option value="24">最近 24 小时</option
@@ -460,16 +493,26 @@
           <button id="ai">发送版本汇总给 AI 调查</button>
           <p id="aiResult"></p>
         </div>
+        <div id="tools" class="row"></div>
         <table id="table"></table>
         <p id="none" hidden>所选时间内暂无记录</p>
         <button id="more" hidden>加载更多</button>
       </section>
     </div>
     <footer class="row">
-      <span class="grow">TraceFinch 1.2.0 · SQLite 本地存储</span
+      <span class="grow">TraceFinch 2.0.0 · SQLite 本地存储</span
       ><button id="demo">生成演示应用</button>
     </footer>
   </main>
+  <dialog id="editor"
+    ><button style="float:right" onclick="this.parentElement.close()">
+      关闭
+    </button>
+    <h2 id="editTitle"></h2>
+    <div id="prior"></div>
+    <form id="editForm"></form>
+    <p id="editError" role="alert"></p
+  ></dialog>
   <dialog id="guide"
     ><button style="float:right" onclick="this.parentElement.close()">
       关闭
@@ -519,7 +562,12 @@
         funnel: "漏斗",
         retention: "留存",
         releases: "性能与回归",
-        investigate: "版本调查"
+        investigate: "版本调查",
+        daily: "应用日报",
+        catalog: "埋点字典",
+        panels: "分群看板",
+        deployments: "发布记录",
+        warehouse: "数据仓库"
       };
     let data,
       tab = "events",
@@ -532,8 +580,10 @@
       node.textContent = text;
       return node;
     }
+    let editable = false;
     let admin = false,
-      token = "";
+      token = "",
+      dsn = "/trackweb";
     async function api(path, opts = {}) {
       if (token && path.startsWith("/api/"))
         opts.headers = { ...opts.headers, Authorization: "Bearer " + token };
@@ -632,6 +682,38 @@
         }
       };
       $("detail").showModal();
+      if (e.stack && e.version) {
+        const cache = new Map();
+        const lines = await Promise.all(
+          e.stack.split("\n").map(async line => {
+            const m = line.match(
+              /([^/\s():?]+\.m?js)(?:\?[^\s:]*)?:(\d+):(\d+)\)?$/
+            );
+            if (!m) return line;
+            try {
+              if (!cache.has(m[1]))
+                cache.set(
+                  m[1],
+                  api(
+                    "/api/deployments?" +
+                      query({ asset: m[1], version: e.version })
+                  ).then(raw => new Mapping.TraceMap(raw))
+                );
+              const pos = Mapping.originalPositionFor(await cache.get(m[1]), {
+                line: +m[2],
+                column: Math.max(0, +m[3] - 1)
+              });
+              return pos.source
+                ? pos.source + ":" + pos.line + ":" + (pos.column + 1)
+                : line;
+            } catch {
+              return line;
+            }
+          })
+        );
+        if (lines.join("\n") !== e.stack && !$("map").files.length)
+          $("mapped").textContent = lines.join("\n");
+      }
       if (e.recorded) {
         const record = await api("/api/recording?" + query({ id: e.id }));
         const frame = el("iframe", "");
@@ -640,6 +722,215 @@
         frame.onload = () => frame.contentWindow.postMessage(record, origin);
         frame.src = origin + "/player";
         $("replay").replaceChildren(frame);
+      }
+    }
+    function edit(title, fields, save, prior = "") {
+      $("editTitle").textContent = title;
+      $("prior").textContent = prior;
+      $("editError").textContent = "";
+      const form = $("editForm");
+      form.replaceChildren();
+      for (const [key, label, value, type] of fields) {
+        const l = el("label", label),
+          input = el(type === "area" ? "textarea" : "input", "");
+        input.name = key;
+        if (type === "file") input.type = "file";
+        else input.value = value || "";
+        if (type === "area") input.rows = 4;
+        l.append(input);
+        form.append(l);
+      }
+      if (save) form.append(el("button", "保存"));
+      form.onsubmit = async ev => {
+        ev.preventDefault();
+        try {
+          await save(Object.fromEntries(new FormData(form)));
+          $("editor").close();
+          await show(tab);
+        } catch (e) {
+          $("editError").textContent = e.message;
+        }
+      };
+      $("editor").showModal();
+    }
+    async function notes(fingerprint) {
+      const app = $("app").value;
+      const items = await api("/api/notes?" + query({ fingerprint }));
+      edit(
+        "问题备注",
+        editable ? [["body", "排查记录", "", "area"]] : [],
+        editable ? d => post("/api/notes", { app, fingerprint, ...d }) : null,
+        items
+          .map(
+            ([author, text, time]) => date(time) + " · " + author + "\n" + text
+          )
+          .join("\n\n") || "尚无备注"
+      );
+    }
+    async function workspace(key, id) {
+      const app = $("app").value,
+        tools = $("tools"),
+        add = (...items) => tools.append(...items);
+      const items = await api("/api/" + key + "?" + query());
+      if (id !== revision) return;
+      if (key === "catalog") {
+        const define = (d = {}) =>
+          edit(
+            "定义自定义事件",
+            [
+              ["name", "事件名称", d.name],
+              ["owner", "负责人", d.owner],
+              [
+                "fields",
+                "必填字段 JSON · string / number / boolean / array / object",
+                d.fields || "{}",
+                "area"
+              ]
+            ],
+            v =>
+              post("/api/catalog", { ...v, app, fields: JSON.parse(v.fields) })
+          );
+        if (editable) add(action("新增定义", () => define()));
+        add("按接收时间统计，未登记事件计入异常。定义更新仅影响新事件。");
+        row(
+          ["事件", "负责人", "字段", "上报", "异常", "异常示例", "操作"],
+          "th"
+        );
+        for (const d of items)
+          row([
+            d.name || "未命名",
+            d.owner || "—",
+            d.fields || "未登记",
+            d.count,
+            d.bad,
+            d.example || "—",
+            editable ? action("编辑", () => define(d)) : "—"
+          ]);
+      } else if (key === "panels") {
+        const panel = (d = {}) =>
+          edit(
+            "保存分群看板",
+            Object.entries({
+              title: "看板名称（同名覆盖）",
+              version: "版本",
+              platform: "平台",
+              page: "页面",
+              kind: "事件类型",
+              name: "事件名"
+            }).map(([k, l]) => [k, l, d[k]]),
+            v => post("/api/panels", { app, ...v })
+          );
+        if (editable) add(action("新建看板", () => panel()));
+        add("各条件精确匹配，空白不限。点击名称查看事件。");
+        row(["分群", "条件", "事件", "访客", "会话", "错误", "操作"], "th");
+        for (const d of items) {
+          const { title, app: unused, remove, ...fields } = d.filter;
+          const f = Object.fromEntries(
+            Object.entries(fields).filter(([, v]) => v)
+          );
+          const buttons = el("div", "");
+          if (editable)
+            buttons.append(
+              action("编辑", () => panel(d.filter)),
+              action("删除", async () => {
+                if (confirm("删除看板 " + title + "？")) {
+                  await post("/api/panels", { app, title, remove: true });
+                  show(key);
+                }
+              })
+            );
+          row([
+            link(title, { ...f, segment: title }),
+            Object.entries(f)
+              .map(a => a.join("="))
+              .join(" · ") || "全部",
+            d.events,
+            d.users,
+            d.sessions,
+            d.errors,
+            buttons
+          ]);
+        }
+      } else if (key === "deployments") {
+        if (admin)
+          add(
+            action("登记发布", () =>
+              edit(
+                "登记发布",
+                [
+                  ["version", "应用版本"],
+                  ["revision", "Git 提交"],
+                  ["file", "可选 · app.js.map", "", "file"]
+                ],
+                async ({ version, revision, file }) =>
+                  post("/api/deployments", {
+                    app,
+                    version,
+                    revision,
+                    ...(file.size
+                      ? {
+                          asset: file.name.replace(/\.map$/, ""),
+                          map: JSON.parse(await file.text())
+                        }
+                      : {})
+                  })
+              )
+            )
+          );
+        add("按版本和脚本文件名匹配 Source Map。");
+        row(["版本", "提交", "发布时间", "映射文件"], "th");
+        for (const [v, r, t, n] of items)
+          row([link(v, { version: v }), r, date(t), n]);
+      } else if (key === "daily") {
+        add("UTC 自然日 · 今日统计尚未结束");
+        row(
+          [
+            "日期",
+            "事件",
+            "访客",
+            "错误",
+            "前日错误",
+            "受影响访客",
+            "埋点异常",
+            "分析"
+          ],
+          "th"
+        );
+        for (const d of [items.today, ...items.history])
+          row([
+            new Date(d.start).toISOString().slice(0, 10),
+            d.events,
+            d.visitors,
+            d.errors,
+            d.previous,
+            d.affected,
+            d.invalid,
+            action("查看", () =>
+              edit(
+                "异常集中位置",
+                [],
+                null,
+                [
+                  d.analysis,
+                  ...d.hotspots.map(([v, p, s, n, c]) =>
+                    [v, p, s, n + " 条错误", c + " 个会话"].join(" · ")
+                  )
+                ]
+                  .filter(Boolean)
+                  .join("\n") || "未发现错误"
+              )
+            )
+          ]);
+      } else {
+        add(
+          items.enabled
+            ? "ClickHouse 待同步记录 " + items.pending
+            : "当前使用 SQLite。设置 FINCH_CH_URL 可启用 ClickHouse 分析副本。"
+        );
+        if (items.enabled) {
+          row(["类型", "事件数"], "th");
+          for (const r of items.rows) row([r.kind, r.total]);
+        }
       }
     }
     function action(label, fn) {
@@ -661,6 +952,15 @@
       $("board").hidden = true;
       const me = await api("/api/me");
       admin = me.admin;
+      editable = admin || me.role === "editor";
+      $("identity").textContent = [
+        me.team,
+        me.name,
+        { admin: "管理员", editor: "编辑者", viewer: "只读" }[me.role]
+      ]
+        .filter(Boolean)
+        .join(" / ");
+      dsn = me.dsn || "/trackweb";
       $("logout").hidden = !token;
       $("manage").hidden = $("demo").hidden = $("toggle").hidden = $(
         "ai"
@@ -786,7 +1086,9 @@
       );
       $("title").textContent = detail
         ? "事件明细 · " +
-          (params.session?.slice(0, 10) ||
+          (params.segment ||
+            params.version ||
+            params.session?.slice(0, 10) ||
             params.visitor?.slice(0, 10) ||
             params.kind ||
             params.message ||
@@ -798,7 +1100,13 @@
       $("extras").hidden = detail || key !== "funnel";
       $("investigation").hidden = key !== "investigate";
       $("releases").hidden = detail || key !== "releases";
-      if (!detail && key === "releases") {
+      $("tools").replaceChildren();
+      if (
+        !detail &&
+        ["catalog", "panels", "daily", "warehouse", "deployments"].includes(key)
+      ) {
+        await workspace(key, id);
+      } else if (!detail && key === "releases") {
         const app = $("app").value;
         const saved = releaseChoice.get(app);
         const x = await api("/api/releases?" + query(saved || {}));
@@ -969,7 +1277,7 @@
             ]);
         }
         if (key === "issues") {
-          row(["错误指纹", "次数", "访客", "处理状态"], "th");
+          row(["错误指纹", "次数", "访客", "处理状态", "协作"], "th");
           for (const [fp, msg, n, u, status] of x.issues) {
             const sel = el("select", "");
             for (const [v, l] of Object.entries({
@@ -979,7 +1287,7 @@
             }))
               sel.add(new Option(l, v));
             sel.value = status;
-            sel.disabled = !admin;
+            sel.disabled = !editable;
             sel.onchange = async () => {
               try {
                 await post("/api/issues", {
@@ -996,7 +1304,8 @@
               link(fp || msg || "未知错误", { kind: "error", fingerprint: fp }),
               n,
               u,
-              sel
+              sel,
+              action("备注", () => notes(fp))
             ]);
           }
         }
@@ -1084,7 +1393,7 @@
           appCode: $("app").value || "my-web",
           appName: $("app").value || "My Web",
           ext: { appVersion: "1.0.0" },
-          dsn: location.origin + "/trackweb"
+          dsn: location.origin + dsn
         },
         null,
         2
@@ -1137,7 +1446,7 @@
       if (!Array.from($("app").options).some(o => o.value === appCode)) {
         await post("/api/apps", { app: appCode });
       }
-      await api("/trackweb", {
+      await api(dsn, {
         method: "POST",
         body: JSON.stringify({
           baseInfo: { appCode, appVersion: "demo" },

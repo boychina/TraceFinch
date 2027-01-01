@@ -134,6 +134,17 @@ pub async fn post(State(pool): State<SqlitePool>, bytes: Bytes) -> Result<Json<V
             .bind(ts).bind(now).bind(clip(get("platform").unwrap_or(""),80)).bind(stack).bind(fingerprint)
             .execute(&mut *tx).await.map_err(db_err)?;
         inserted += result.rows_affected();
+        if result.rows_affected() == 1 && kind == "custom" {
+            workspace::validate(
+                &mut tx,
+                app,
+                &clip(name, 128),
+                e,
+                result.last_insert_rowid(),
+            )
+            .await
+            .map_err(db_err)?;
+        }
         if result.rows_affected() == 1 && kind == "performance" {
             for (metric, value) in releases::samples(e) {
                 sqlx::query("INSERT INTO timings(event_id,metric,value) VALUES(?,?,?)")

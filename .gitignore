@@ -4,3 +4,7 @@ node_modules/
 
 /dist/
 .env
+
+teams/
+teams.json
+*.secrets.json
