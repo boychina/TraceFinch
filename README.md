@@ -1,6 +1,6 @@
-# TraceFinch · 迹雀 v1.2.0
+# TraceFinch · 迹雀 v2.0.0
 
-本机单用户的 Web-Tracing 事件分析工具。Rust + Axum + SQLx，内嵌中文控制台。运行无需 Node、Java、Docker 或独立数据库。SQLite 随程序编译，HTTP 客户端使用 rustls。
+面向个人和小团队的 Web-Tracing 事件分析工具。Rust + Axum + SQLx，内嵌中文控制台。运行无需 Node、Java、Docker 或独立数据库。SQLite 随程序编译，HTTP 客户端使用 rustls。
 
 ![TraceFinch 控制台演示](docs/console.png)
 
@@ -73,13 +73,56 @@
 - 异常会话率按各版本有标识的会话去重。仅在目标版本出现的错误按受影响会话数排序，最多显示 20 组。点击错误进入目标版本事件，再查看对应会话。结果取决于筛选时段、流量分布和指纹，不直接说明发布导致了问题。
 - 点击生成演示应用会追加两个带版本号的样本组，可手动选择 1.0 和 2.0 体验。启用 Webhook 后请注意演示事件也会触发告警。
 
+## 从 1.x 升级
+
+停止旧服务并备份数据库，再用 2.0 打开原文件。例如在默认目录执行以下命令，备份文件名应保持唯一。
+
+    sqlite3 tracefinch.db ".backup 'tracefinch-before-$(date +%s).db'"
+    cargo run --locked
+
+2.0 在原有结构上增加表，SQLite user_version 仍为 7。回滚请用旧程序打开备份副本，升级后收到的数据需另行保留。默认仍是本机免登录模式。要开放团队使用，请先配置成员。
+
+## 团队工作流
+
+1. 在事件字典中为自定义事件填写负责人、必填字段和类型。比如为 paid 定义 `{"amount":"number"}`。新事件优先检查 properties，类型可选 string、number、boolean、object、array。历史事件不追溯校验。
+2. 保存团队共享看板。版本、平台、页面、事件类型和名称按精确匹配组合筛选，可下钻到原始事件。按错误指纹记录处理备注。
+3. 在构建机上配置 FINCH_PORT 和管理员令牌 FINCH_ADMIN_TOKEN，执行 `python3 scripts/upload.py shop 2.0.0 "$(git rev-parse HEAD)" ./dist`。脚本连接本机服务，递归上传 .js.map 和 .mjs.map，移除顶层 sourcesContent。脚本文件名必须唯一，SDK 上报的版本应与上传版本一致。映射仍可能包含路径和标识符，发布前需检查。控制台按版本和文件名匹配，找不到时可手动加载。
+4. 在日报中查看 UTC 当天统计和最近 30 天的快照。服务启动后每分钟检查一次，只归档昨天，停机多日不会补齐。默认使用本地统计。显式开启 FINCH_AI_DAILY=1 后，有错误的昨日快照会尝试使用下文的模型配置，失败时保留本地统计。
+
+### 成员和团队隔离
+
+单实例可用 FINCH_MEMBERS 传入 JSON 数组，替代旧的双令牌配置。每项包含 name、role 和 token。成员名和令牌各自唯一，令牌至少 16 个可打印非空格 ASCII 字符。viewer 可读取整个实例，包括录屏和映射。editor 还可以管理字典、看板、问题与备注。admin 可管理应用、发布和模型调查。
+
+设置 FINCH_WRITE_KEY 后，SDK 需改用 `/collect/<key>`，原 trackweb 路径关闭。密钥至少 16 位，仅含英文字母、数字、下划线和短横线。浏览器用户可看到采集地址，请勿复用管理令牌。
+
+多个团队可用独立进程、端口和 SQLite 文件。以下示例在新目录中生成一份配置，请妥善保管其中的随机令牌。
+
+    umask 077
+    mkdir finch-config && python3 - <<'PY'
+    import json, secrets
+    teams = [dict(id=name, port=port, write_key=secrets.token_hex(32),
+                  members=[dict(name="owner",role="admin",token=secrets.token_hex(32))])
+             for name,port in [("alpha",17101),("beta",17103)]]
+    with open("finch-config/teams.json","x") as f:
+        json.dump(teams,f,indent=2)
+    PY
+    FINCH_TEAMS=finch-config/teams.json FINCH_DATA_DIR=teams cargo run --locked
+
+团队 ID 仅用小写字母、数字和短横线。各团队必须有管理员，令牌和写入密钥至少 20 位且跨团队唯一。团队模式强制先注册应用。可按团队配置 webhook 和 clickhouse 地址。正常退出请向父进程发 SIGTERM，强杀后需检查残留子进程。同一系统账号可接触配置和数据库，请将部署限制在可信环境。
+
+### 可选 ClickHouse 副本
+
+设置 FINCH_CH_URL、FINCH_CH_USER、FINCH_CH_PASSWORD 和唯一的 FINCH_TEAM。使用 HTTPS 或本机 HTTP 地址。首次启用会将已有事件排队，后台约每 5 秒尝试同步。账号需要建表、写入、查询权限。每个 SQLite 库应独占一张 tracefinch_团队名 表，短横线会转换为下划线。
+
+SQLite 仍是主库。副本仅含事件 ID、应用、类型、版本、时间和同步元数据。数仓页面显示按类型汇总的数量和实例待同步条数。删除通过标记同步。关闭配置后触发器仍会积累队列，请监控磁盘空间。变更目标库不会自动重传已确认的数据。
+
 ## MCP 与 AI
 
-先运行 HTTP 服务，再在 MCP 客户端注册 stdio 进程，command 为构建产物的绝对路径，args 为 ["mcp"]。FINCH_PORT 应与服务一致。若开启鉴权，请在客户端为 FINCH_MCP_TOKEN 设置只读令牌。支持 apps、report、insights、events、releases 五个只读工具。events 包含错误文本和堆栈，请仅授权可信客户端。
+先运行 HTTP 服务，再在 MCP 客户端注册 stdio 进程，command 为构建产物的绝对路径，args 为 ["mcp"]。FINCH_PORT 应与服务一致。若开启鉴权，请在客户端为 FINCH_MCP_TOKEN 设置只读令牌。支持 apps、report、insights、events、releases、daily、panels、catalog 八个只读工具。events 包含错误文本和堆栈，请仅授权可信客户端。
 
     target/debug/tracefinch mcp
 
-版本调查默认在本地统计错误数前 20 个版本的会话、异常会话和错误事件。点击 AI 按钮才调用模型。使用兼容 Chat Completions 的完整端点配置 FINCH_AI_URL、FINCH_AI_MODEL 和可选 FINCH_AI_KEY。选择可信 HTTPS 服务或本机端点。发出的业务数据仅为上述版本名和计数，版本名也应避免包含敏感数据。模型推断需要人工核实。
+版本调查默认在本地统计错误数前 20 个版本的会话、异常会话和错误事件。默认仅在点击 AI 按钮时调用模型。使用兼容 Chat Completions 的完整端点配置 FINCH_AI_URL、FINCH_AI_MODEL 和可选 FINCH_AI_KEY。选择可信 HTTPS 服务或本机端点。发出的业务数据仅为上述版本名和计数，版本名也应避免包含敏感数据。模型推断需要人工核实。
 
 ## 验证
 
@@ -96,7 +139,7 @@
 
 前端修改后重新构建。ui/vendor 包含 rrweb-player 2.0.0-alpha.18 的 UMD/CSS 与 @jridgewell/trace-mapping 0.3.31 的 esbuild IIFE（Mapping），许可证随文件附带。
 
-## v1.0 本地运行与运维
+## 本地运行与运维
 
 解压对应平台二进制包，进入可写目录运行 ./tracefinch（Windows 为 tracefinch.exe）。运行 ./tracefinch --version 校验版本。使用 Ctrl+C 正常停止。建议固定 FINCH_DB 的绝对路径。仅限本机使用，不要通过公网反向代理转发。Host 仅接受 127.0.0.1 和 localhost。未设置管理员令牌时，同一台机器上的其他进程也能访问所有数据。
 
@@ -124,6 +167,8 @@ Webhook 示例载荷为 {"app":"shop","errors":12,"threshold":10,"windowSeconds"
 
 ### 补充验证
 
+    python3 tests/v2.py
+    python3 tests/v2_infra.py
     python3 tests/ops.py
     python3 tests/scale.py
     python3 tests/releases.py

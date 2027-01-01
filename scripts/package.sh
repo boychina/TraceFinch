@@ -10,6 +10,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/docs"
 cp target/release/tracefinch README.md CHANGELOG.md ui/vendor/LICENSE-* "$stage/$name/"
+mkdir -p "$stage/$name/scripts"
+cp scripts/upload.py "$stage/$name/scripts/"
 cp docs/console.png docs/validation.md "$stage/$name/docs/"
 COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
 cd dist

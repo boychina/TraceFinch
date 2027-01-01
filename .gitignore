@@ -8,3 +8,5 @@ node_modules/
 teams/
 teams.json
 *.secrets.json
+
+.workbuddy/

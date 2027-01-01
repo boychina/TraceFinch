@@ -1,3 +1,23 @@
+# TraceFinch 2.0.0 发布验证
+
+在 macOS x86_64 上执行以下命令。使用独立临时数据库，浏览器依赖与 SDK 文件路径见 README。
+
+    cargo fmt --check
+    cargo clippy --locked -- -D warnings
+    cargo build --locked
+    for suite in smoke integration scale releases ops v2 v2_infra; do
+        python3 "tests/$suite.py" || exit 1
+    done
+    node tests/browser.cjs
+    node tests/sdk.cjs
+    bash scripts/package.sh
+
+本地通过上述回归，覆盖 100,001 条事件统计、版本对比、成员权限、采集密钥、团队隔离和退出、日报归档、错误备注、映射上传与自动匹配、MCP 及 SDK 两种上报方式。规模测试检查结果正确性，不提供吞吐量保证。
+
+本地使用模拟服务检查 ClickHouse 队列重试、回填与删除。另在 [GitHub Actions](https://github.com/boychina/TraceFinch/actions/runs/53147415184) 使用 ClickHouse 25.8 容器，验证三条事件写入、队列清空与分类计数。tests/clickhouse.py 仅用于临时服务，会创建随机命名的表。模型接口使用模拟响应，未验证外部模型质量。
+
+以下保留早期版本的验证记录。
+
 # TraceFinch 1.0.0 本机验证
 
 环境为 macOS x86_64、Rust 1.90、SQLite WAL、Chrome。所有自动化数据写入使用独立临时库。
