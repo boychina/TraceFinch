@@ -296,6 +296,14 @@ def test_workspace(tmp):
         _, deps2 = call(url, "/api/deployments?app=shop", token=CAROL, expect=200)
         assert {d[0] for d in deps2} == {"1.0", "2.0"}, deps2
 
+        with tempfile.TemporaryDirectory() as maps:
+            with open(os.path.join(maps, "entry.mjs.map"), "w") as f:
+                json.dump(dict(smap, sourcesContent=["private"]), f)
+            subprocess.run(["python3", "scripts/upload.py", "shop", "3.0", "rev", maps],
+                           cwd=ROOT, check=True, env=dict(os.environ, FINCH_PORT=url.split(":")[-1].strip("/"), FINCH_ADMIN_TOKEN=ALICE))
+            _, uploaded = call(url, "/api/deployments?app=shop&version=3.0&asset=entry.mjs", token=CAROL, expect=200)
+            assert uploaded == smap
+
         # --- issue notes ------------------------------------------------------
         _, errs = call(url, "/api/events?app=shop&kind=error", token=CAROL, expect=200)
         fps = {e["fingerprint"] for e in errs}

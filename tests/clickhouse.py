@@ -22,6 +22,16 @@ with tempfile.TemporaryDirectory() as tmp:
                     if e.code!=502: raise
                 time.sleep(1)
             else:
+                import sqlite3, base64
+                from urllib.request import Request
+                pending = sqlite3.connect(tmp+"/db").execute("select count(*) from ch_queue").fetchone()[0]
+                print(f"::error::Sync timeout, pending={pending}")
+                auth = base64.b64encode(("default:"+env["FINCH_CH_PASSWORD"]).encode()).decode()
+                try:
+                    req=Request(env["FINCH_CH_URL"], b"SELECT event_time,exception FROM system.query_log WHERE exception_code!=0 ORDER BY event_time DESC LIMIT 2", {"Authorization":"Basic "+auth})
+                    print("::error::"+str(urlopen(req,timeout=5).read()[:700]))
+                except HTTPError as e:
+                    print("::error::"+str(e.read()[:300]))
                 raise AssertionError("ClickHouse sync timed out")
         finally:
             p.kill()

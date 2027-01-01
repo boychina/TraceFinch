@@ -54,6 +54,7 @@ impl Warehouse {
             .client
             .post(&self.url)
             .query(&[("query", sql)])
+            .header(reqwest::header::CONTENT_LENGTH, body.len())
             .body(body);
         if let Ok(user) = env::var("FINCH_CH_USER") {
             r = r.basic_auth(user, env::var("FINCH_CH_PASSWORD").ok())
