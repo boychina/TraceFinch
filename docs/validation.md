@@ -1,3 +1,20 @@
+# TraceFinch 3.0.0 验证
+
+本机 macOS x86_64、Rust 1.90.0、Chrome。沿用下方 2.0 回归，增加以下命令。源码验收建议先运行 cargo build --locked。
+
+    python3 tests/v3.py
+    python3 tests/burst.py
+    cargo build --release --locked
+    python3 tests/bench.py
+    FINCH_BIN="$PWD/target/release/tracefinch" python3 tests/burst.py
+
+- 临时样本验证首次匹配人群的 D1、D7、D30 分别为 1/2、1/2、2/2。验证路径不跨会话，OTLP 混合应用整批拒绝，成员停用跨重启生效，突增告警去重，模拟模型只收到版本和计数。
+- Chrome 检查 1280 和 390 像素宽度下实时监控、成员审计、人群留存及热点下钻。独立 SDK 测试检查事件丢弃、改名与发送，已有 SDK 覆盖 XHR 和 Beacon。
+- 一次本地 release 回环基准中，4 个并发客户端各批 100 条，共 12,000 条，约 11,116 条/秒，POST P95 为 43.8 ms，10 次概览查询中位数 55.7 ms。另一次 24 并发、80 批写入的 P95 为 121.3 ms。4,000 条唯一事件与 4,000 条重试正确去重，快照与恢复均为 4,000 条。测量为单机短时样本，不代表生产容量。
+- [3.0 集成测试](https://github.com/boychina/TraceFinch/actions/runs/53149815933) 增加真实 ClickHouse 25.8 版本统计验证。外部模型效果、长时间稳定性和跨主机容灾不在本次验证范围。
+
+完整人工步骤见 [WorkBuddy 提示词](workbuddy-v3.md)。
+
 # TraceFinch 2.0.0 发布验证
 
 在 macOS x86_64 上执行以下命令。使用独立临时数据库，浏览器依赖与 SDK 文件路径见 README。

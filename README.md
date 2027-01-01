@@ -1,4 +1,4 @@
-# TraceFinch · 迹雀 v2.0.0
+# TraceFinch · 迹雀 v3.0.0
 
 面向个人和小团队的 Web-Tracing 事件分析工具。Rust + Axum + SQLx，内嵌中文控制台。运行无需 Node、Java、Docker 或独立数据库。SQLite 随程序编译，HTTP 客户端使用 rustls。
 
@@ -17,6 +17,58 @@
     ./target/release/tracefinch
 
 默认在工作目录创建 tracefinch.db。使用 WAL，备份时先停止服务并保留同名附属文件，或使用 SQLite 在线备份。默认不自动清理。请使用新库，不能直接打开旧 Java 项目的 MySQL 数据。
+
+## 3.0 使用指南
+
+[WorkBuddy 功能验收提示词](docs/workbuddy-v3.md) · [验证与压测记录](docs/validation.md)
+
+运行 `python3 scripts/workbuddy.py` 可启动独立验收环境。它打印临时地址、成员令牌和采集路径，请勿分享终端输出。用管理员登录，选择 WorkBuddyQA 查看实时告警，或在人群留存页选择 90 天、buy、mac。Ctrl+C 结束后自动清理。该脚本在源码目录优先使用 debug 构建，请在修改后重新构建。
+
+### 实时监控与异常调查
+
+- 实时监控前台每 5 秒轮询 GET /api/pulse?app=shop，显示按接收时间统计的 15 个分钟桶、最近 30 条事件及过去 5 分钟的错误热点。顶部概览仍使用手动刷新与发生时间。热点可按版本、页面、错误指纹下钻到该次采样窗口。
+- 最近 5 分钟至少 5 条错误，且数量超过此前 60 分钟每 5 分钟平均值的 3 倍时显示突增。新应用的空白历史按 0 计算。它对流量放大也敏感，不能据此判断发布有问题。
+- 设置 FINCH_SPIKE_ALERTS=1 和 FINCH_WEBHOOK 可发送突增通知。持续异常成功通知一次，恢复后可再次触发。它与原固定阈值告警独立，命中两种条件可能收到两条。默认不开启。管理员可按需将错误最多的前 10 个版本和聚合计数交给模型，原始错误文本和页面路径不随请求外发。
+- 人群留存按库内第一次匹配的自定义事件与平台确定入群日，两个过滤条件均可留空。回访按同一访客的任意事件计算，次日、第 7 天、第 30 天只计已结束的 UTC 日。清理历史事件后入群日期可能改变。下方显示入群后同访客、同会话内相邻 PV 的前 15 条路径。对应接口为 GET /api/cohorts?app=shop&hours=2160&event=buy&platform=mac。
+- 启用 ClickHouse 后，数仓页会通过 GET /api/warehouse?app=shop&breakdown=version 直接聚合前 100 个版本的事件数、错误数和错误事件占比。留存、路径、实时监控仍使用 SQLite。
+
+### 成员与恢复
+
+在有应用的实例中，管理员打开「成员审计」可查看成员、停用或恢复非管理员，以及最近 100 条管理记录。成员增删、角色及密钥轮换仍通过启动配置完成。停用按名字持久化，修改令牌不会解除停用。管理员不可在界面停用。普通管理 POST 在授权后记录操作人、路径、时间和响应状态，成员停用与恢复在事务内记录目标。未通过鉴权的请求和读操作不在审计范围内。日志保存在原库，具备数据库文件权限的用户可改动记录。
+
+备份使用 SQLite 在线备份 API，校验完整性和外键。目标必须是新路径。恢复时停止旧服务，指向新副本，核实后再恢复采集。多团队逐库操作，另行安全保管令牌、团队配置和可选副本。不要让恢复测试库连接原来的 ClickHouse 表或真实告警服务。
+
+    python3 scripts/snapshot.py tracefinch.db backup.db
+    python3 scripts/snapshot.py backup.db restored.db
+    FINCH_DB=restored.db ./target/release/tracefinch
+
+### 独立浏览器 SDK
+
+从服务的 /finch.js 获取脚本，可复制到自己的站点。使用已获得授权的访客标识，未传 visitor 时不生成持久标识。默认每个 SDK 实例创建新会话，跨页面连续分析需显式传 session。
+
+```html
+<script src="http://127.0.0.1:17001/finch.js"></script>
+<script>
+  const finch = TraceFinch({
+    appCode: "shop",
+    version: "3.0.0",
+    dsn: "http://127.0.0.1:17001/trackweb",
+    plugins: [event => event.eventName === "internal" ? null : event]
+  });
+  finch.track("paid", {amount: 42});
+  finch.flush().catch(console.warn);
+</script>
+```
+
+插件为顺序执行的同步函数，返回事件或空值以丢弃。每 5 秒或累计 25 条发送，队列上限 500，单事件超过 2000 字节或队列已满时 track 返回 false。失败保留在内存中，下次刷新沿用原 UID。页面关闭可能丢失尚未发送的事件。调用 stop() 撤销定时器并刷新。该 SDK 只手动埋点，自动采集与录屏沿用 Web-Tracing。服务端每进程最多容纳 64 个正在等待或写入的采集批次，等待写入超过 5 秒或过载返回 503，建议使用相同 UID 退避重试。
+
+### OpenTelemetry 日志
+
+实现 [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) 日志子集。POST /v1/logs，配置写入密钥后改用 /collect/密钥/v1/logs。Content-Type 为 application/json。每批 1 至 500 条，使用单一 service.name，body 需为 stringValue。severityNumber 17 至 24 映射为 error，其他为 log。支持 timeUnixNano、service.version、session.id、user.id、log.record.uid、exception.stacktrace、url.path。请在发送端脱敏。暂不支持 gRPC、Protobuf、压缩体、指标或链路跨度。
+
+```json
+{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"shop"}}]},"scopeLogs":[{"logRecords":[{"severityNumber":17,"body":{"stringValue":"Checkout timeout"}}]}]}]}
+```
 
 ## 接入已有 Web-Tracing SDK
 
@@ -73,14 +125,14 @@
 - 异常会话率按各版本有标识的会话去重。仅在目标版本出现的错误按受影响会话数排序，最多显示 20 组。点击错误进入目标版本事件，再查看对应会话。结果取决于筛选时段、流量分布和指纹，不直接说明发布导致了问题。
 - 点击生成演示应用会追加两个带版本号的样本组，可手动选择 1.0 和 2.0 体验。启用 Webhook 后请注意演示事件也会触发告警。
 
-## 从 1.x 升级
+## 从 1.x 或 2.x 升级
 
-停止旧服务并备份数据库，再用 2.0 打开原文件。例如在默认目录执行以下命令，备份文件名应保持唯一。
+停止旧服务并备份数据库，再用 3.0 打开原文件。例如在默认目录执行以下命令，备份文件名应保持唯一。
 
     sqlite3 tracefinch.db ".backup 'tracefinch-before-$(date +%s).db'"
     cargo run --locked
 
-2.0 在原有结构上增加表，SQLite user_version 仍为 7。回滚请用旧程序打开备份副本，升级后收到的数据需另行保留。默认仍是本机免登录模式。要开放团队使用，请先配置成员。
+3.0 在原有结构上增加审计、停用状态表和查询索引，SQLite user_version 仍为 7。回滚请用旧程序打开备份副本，升级后收到的数据需另行保留。默认仍是本机免登录模式。要开放团队使用，请先配置成员。
 
 ## 团队工作流
 
@@ -167,6 +219,8 @@ Webhook 示例载荷为 {"app":"shop","errors":12,"threshold":10,"windowSeconds"
 
 ### 补充验证
 
+    python3 tests/v3.py
+    python3 tests/burst.py
     python3 tests/v2.py
     python3 tests/v2_infra.py
     python3 tests/ops.py
